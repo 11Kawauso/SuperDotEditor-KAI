@@ -293,6 +293,11 @@ function updateScrollPadding() {
 }
 
 function resizeCanvases() {
+  // 大きいキャンバスで大きく拡大したまま小さくしたときは、新しい大きさの上限に収める
+  if (zoom > maxZoom()) {
+    zoom = maxZoom();
+    zoomLabel.textContent = statZoom.textContent = Math.round(zoom * 100) + '%';
+  }
   const {w, h} = canvasSize();
   [cBg, cTrace, cOnion, cMain, cPose, cOv].forEach(c => { c.width = w; c.height = h; });
   wrap.style.width  = (w * zoom) + 'px';
@@ -1606,9 +1611,9 @@ pinchArea.addEventListener('touchmove', e => {
   e.preventDefault();
   const dist = getTouchDist(touches);
   const scale = dist / pinchStartDist;
-  const newZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, pinchStartZoom * scale));
+  const newZoom = Math.max(MIN_ZOOM, Math.min(maxZoom(), pinchStartZoom * scale));
 
-  setZoom(newZoom); // zoomは内部でMIN_ZOOM〜MAX_ZOOMにクランプされる
+  setZoom(newZoom); // zoomは内部でMIN_ZOOM〜maxZoom()にクランプされる
 
   // パディング量がzoomに応じて非線形に変わる（updateScrollPadding参照）ため、
   // 比率計算ではなく、実際にレイアウトされたwrapの位置を測定して補正する
@@ -3941,9 +3946,13 @@ new ResizeObserver(scheduleRulerDraw).observe(canvasArea);
 
 // ── ズーム ────────────────────────────────────────────
 // 大きなグリッドを全体表示できるよう、縮小は10%まで許可する
-const MIN_ZOOM = 0.1, MAX_ZOOM = 10; // 1024×1024 でも細かく描けるよう、1000% まで拡大できる
+// 拡大の上限は、キャンバスの大きさで変える：1ドットが画面で MAX_DOT_ON_SCREEN ピクセルになるまで
+// （ただし最低でも MAX_ZOOM＝1000%）。1024×1024 なら 6400%、512×512 なら 3200%、64×64 以下は 1000%
+const MIN_ZOOM = 0.1, MAX_ZOOM = 10;
+const MAX_DOT_ON_SCREEN = 64;
+function maxZoom() { return Math.max(MAX_ZOOM, MAX_DOT_ON_SCREEN / cellPx()); }
 function setZoom(z) {
-  zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, z));
+  zoom = Math.max(MIN_ZOOM, Math.min(maxZoom(), z));
   const {w, h} = canvasSize();
   wrap.style.width  = (w * zoom) + 'px';
   wrap.style.height = (h * zoom) + 'px';
@@ -3967,7 +3976,7 @@ function zoomAround(newZoom, clientX, clientY) {
   const contentX = (clientX - wrapRectBefore.left) / oldZoom;
   const contentY = (clientY - wrapRectBefore.top) / oldZoom;
 
-  setZoom(newZoom); // zoomは内部でMIN_ZOOM〜MAX_ZOOMにクランプされる
+  setZoom(newZoom); // zoomは内部でMIN_ZOOM〜maxZoom()にクランプされる
 
   const wrapRectAfter = wrap.getBoundingClientRect();
   canvasArea.scrollLeft += wrapRectAfter.left - (clientX - contentX * zoom);
