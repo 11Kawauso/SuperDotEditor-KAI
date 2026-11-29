@@ -3941,7 +3941,7 @@ new ResizeObserver(scheduleRulerDraw).observe(canvasArea);
 
 // ── ズーム ────────────────────────────────────────────
 // 大きなグリッドを全体表示できるよう、縮小は10%まで許可する
-const MIN_ZOOM = 0.1, MAX_ZOOM = 8;
+const MIN_ZOOM = 0.1, MAX_ZOOM = 10; // 1024×1024 でも細かく描けるよう、1000% まで拡大できる
 function setZoom(z) {
   zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, z));
   const {w, h} = canvasSize();
