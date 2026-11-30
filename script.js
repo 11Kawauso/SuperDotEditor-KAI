@@ -35,6 +35,9 @@ let lastCell = null;
 // Shift＋クリックの直線の始点：ペン・消しゴムで最後に描いたマス（まだ描いていなければ null）
 let lastPaintPoint = null;
 // Shift・Alt を押しているか（押した瞬間に、カーソルを動かさなくても表示を切り替えるため）
+// 左右対称・上下対称で描くか（両方オンで4つに対称。setCell が使う）
+let symH = false; // 左右対称（縦の軸で左右を写す）
+let symV = false; // 上下対称（横の軸で上下を写す）
 let shiftHeld = false;
 let altHeld = false;
 let started = false;
@@ -380,8 +383,12 @@ function updateGridOverlay() {
 // （起動直後にも呼ばれるため、要素や設定はその都度取り出す）
 function updateCenterLines() {
   const show = document.getElementById('show-center-lines').checked;
-  placeCenterLine(document.getElementById('center-line-v'), cols, 'left', 'width', show);
-  placeCenterLine(document.getElementById('center-line-h'), rows, 'top', 'height', show);
+  const v = document.getElementById('center-line-v'), h = document.getElementById('center-line-h');
+  // 左右対称・上下対称で描いている間は、その軸を（中心線を消していても）色を変えて出す
+  placeCenterLine(v, cols, 'left', 'width', show || symH);
+  placeCenterLine(h, rows, 'top', 'height', show || symV);
+  v.classList.toggle('sym-axis', symH);
+  h.classList.toggle('sym-axis', symV);
 }
 function placeCenterLine(el, count, posProp, sizeProp, show) {
   el.style.display = show ? '' : 'none';
@@ -435,15 +442,21 @@ function drawOverlayCell(col, row) {
     return;
   }
   const b = brushRect(col, row);
-  const x1 = Math.max(0, b.c1) * px;
-  const y1 = Math.max(0, b.r1) * px;
-  const x2 = (Math.min(cols - 1, b.c2) + 1) * px;
-  const y2 = (Math.min(rows - 1, b.r2) + 1) * px;
-  ctx.fillStyle = 'rgba(255,255,255,0.35)';
-  ctx.fillRect(x1, y1, x2 - x1, y2 - y1);
-  ctx.strokeStyle = 'rgba(0,0,0,0.5)';
-  ctx.lineWidth = 1;
-  ctx.strokeRect(x1 + 0.5, y1 + 0.5, x2 - x1 - 1, y2 - y1 - 1);
+  // 対称で描く道具なら、鏡写しの位置にも枠を出す（そこにも描かれることが分かるように）
+  const mirrored = currentTool === 'pen' || currentTool === 'erase' || currentTool === 'fill';
+  const rects = mirrored ? symRects(b.c1, b.r1, b.c2, b.r2) : [[b.c1, b.r1, b.c2, b.r2]];
+  rects.forEach(([rc1, rr1, rc2, rr2], i) => {
+    const x1 = Math.max(0, rc1) * px;
+    const y1 = Math.max(0, rr1) * px;
+    const x2 = (Math.min(cols - 1, rc2) + 1) * px;
+    const y2 = (Math.min(rows - 1, rr2) + 1) * px;
+    if (x2 <= x1 || y2 <= y1) return;
+    ctx.fillStyle = i === 0 ? 'rgba(255,255,255,0.35)' : 'rgba(255,255,255,0.2)';
+    ctx.fillRect(x1, y1, x2 - x1, y2 - y1);
+    ctx.strokeStyle = i === 0 ? 'rgba(0,0,0,0.5)' : 'rgba(0,0,0,0.3)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x1 + 0.5, y1 + 0.5, x2 - x1 - 1, y2 - y1 - 1);
+  });
 }
 
 // ── イベント：キャンバス ───────────────────────────────
@@ -460,14 +473,48 @@ function isCellEditable(r, c) {
   return !selectionMask || (selectionMask[r] && selectionMask[r][c]);
 }
 
+// ── 対称に描く（左右対称・上下対称。両方オンで4つに対称） ──
+// 軸はキャンバスの真ん中（中心線と同じ）。ペン・消しゴム・塗り潰し・テンプレート図形が、
+// 塗るマスを setCell で書くことで、鏡写しの位置にも同じように描く。
+// (r, c) と、その鏡写しの位置（重なる所は1つにまとめる）
+function symPoints(r, c) {
+  const pts = [[r, c]];
+  if (symH) pts.push([r, cols - 1 - c]);
+  if (symV) pts.push([rows - 1 - r, c]);
+  if (symH && symV) pts.push([rows - 1 - r, cols - 1 - c]);
+  return pts.length === 1 ? pts : pts.filter(([pr, pc], i) => pts.findIndex(([qr, qc]) => qr === pr && qc === pc) === i);
+}
+// 1マスを塗る（対称がオンなら鏡写しの位置にも）。キャンバスの外と、塗れないマス（ロック・選択範囲の外）は飛ばす
+function setCell(r, c, value) {
+  if (!symH && !symV) {
+    if (c >= 0 && c < cols && r >= 0 && r < rows && isCellEditable(r, c)) cells[r][c] = value;
+    return;
+  }
+  for (const [pr, pc] of symPoints(r, c)) {
+    if (pc >= 0 && pc < cols && pr >= 0 && pr < rows && isCellEditable(pr, pc)) cells[pr][pc] = value;
+  }
+}
+// 下描き（ガイドの枠・図形の予告）用：四角 (c1,r1)-(c2,r2) と、その鏡写しの四角
+function symRects(c1, r1, c2, r2) {
+  const rects = [[c1, r1, c2, r2]];
+  if (symH) rects.push([cols - 1 - c2, r1, cols - 1 - c1, r2]);
+  if (symV) rects.push([c1, rows - 1 - r2, c2, rows - 1 - r1]);
+  if (symH && symV) rects.push([cols - 1 - c2, rows - 1 - r2, cols - 1 - c1, rows - 1 - r1]);
+  return rects;
+}
+function setSymmetry(h, v) {
+  symH = h; symV = v;
+  document.getElementById('btn-sym-h').classList.toggle('active', symH);
+  document.getElementById('btn-sym-v').classList.toggle('active', symV);
+  updateCenterLines();
+}
+document.getElementById('btn-sym-h').addEventListener('click', () => setSymmetry(!symH, symV));
+document.getElementById('btn-sym-v').addEventListener('click', () => setSymmetry(symH, !symV));
+
 function paintBrush(col, row, value) {
   const b = brushRect(col, row);
   for (let r = b.r1; r <= b.r2; r++) {
-    for (let c = b.c1; c <= b.c2; c++) {
-      if (c >= 0 && c < cols && r >= 0 && r < rows && isCellEditable(r, c)) {
-        cells[r][c] = value;
-      }
-    }
+    for (let c = b.c1; c <= b.c2; c++) setCell(r, c, value);
   }
 }
 
@@ -521,19 +568,11 @@ function snapshotSameInRows(snap, c, startCol, r1, r2) {
 }
 
 function paintRow(r, c1, c2, value) {
-  for (let c = c1; c <= c2; c++) {
-    if (c >= 0 && c < cols && r >= 0 && r < rows && isCellEditable(r, c)) {
-      cells[r][c] = value;
-    }
-  }
+  for (let c = c1; c <= c2; c++) setCell(r, c, value);
 }
 
 function paintCol(c, r1, r2, value) {
-  for (let r = r1; r <= r2; r++) {
-    if (c >= 0 && c < cols && r >= 0 && r < rows && isCellEditable(r, c)) {
-      cells[r][c] = value;
-    }
-  }
+  for (let r = r1; r <= r2; r++) setCell(r, c, value);
 }
 
 function paintStyle(col, row, value) {
@@ -582,7 +621,8 @@ function applyToolSingle(col, row) {
     const c = compositeAt(row, col);
     if (c) { setColor(c); }
   } else if (currentTool === 'fill') {
-    floodFill(col, row, currentColor);
+    // 対称がオンなら、鏡写しの位置からも塗り潰す
+    for (const [r, c] of symPoints(row, col)) floodFill(c, r, currentColor);
   }
 }
 
@@ -739,10 +779,7 @@ function applyShapeToCells(type, fill, c1, r1, c2, r2) {
   for (let r = 0; r < mask.length; r++) {
     for (let c = 0; c < mask[0].length; c++) {
       if (!mask[r][c]) continue;
-      const rr = minR + r - padTop, cc = minC + c - padLeft;
-      if (rr < 0 || rr >= rows || cc < 0 || cc >= cols) continue;
-      if (!isCellEditable(rr, cc)) continue;
-      cells[rr][cc] = currentColor;
+      setCell(minR + r - padTop, minC + c - padLeft, currentColor);
     }
   }
 }
@@ -765,7 +802,7 @@ function drawShapePreview(type, fill, c1, r1, c2, r2) {
       if (!mask[r][c]) continue;
       const rr = minR + r - padTop, cc = minC + c - padLeft;
       if (rr < 0 || rr >= rows || cc < 0 || cc >= cols) continue;
-      ctx.fillRect(cc * px, rr * px, px, px);
+      for (const [pr, pc] of symPoints(rr, cc)) ctx.fillRect(pc * px, pr * px, px, px);
     }
   }
   ctx.strokeStyle = 'rgba(59,130,246,0.8)';
@@ -788,11 +825,13 @@ function drawLinePreview(c1, r1, c2, r2, clear = true) {
   ctx.fillStyle = 'rgba(59,130,246,0.6)';
   for (const {col, row} of interpolateCells(c1, r1, c2, r2)) {
     const b = brushRect(col, row);
-    const x1 = Math.max(0, b.c1) * px;
-    const y1 = Math.max(0, b.r1) * px;
-    const x2 = (Math.min(cols - 1, b.c2) + 1) * px;
-    const y2 = (Math.min(rows - 1, b.r2) + 1) * px;
-    if (x2 > x1 && y2 > y1) ctx.fillRect(x1, y1, x2 - x1, y2 - y1);
+    for (const [rc1, rr1, rc2, rr2] of symRects(b.c1, b.r1, b.c2, b.r2)) {
+      const x1 = Math.max(0, rc1) * px;
+      const y1 = Math.max(0, rr1) * px;
+      const x2 = (Math.min(cols - 1, rc2) + 1) * px;
+      const y2 = (Math.min(rows - 1, rr2) + 1) * px;
+      if (x2 > x1 && y2 > y1) ctx.fillRect(x1, y1, x2 - x1, y2 - y1);
+    }
   }
 }
 
@@ -835,10 +874,7 @@ function applyHeartImageToCells(fill, c1, r1, c2, r2) {
   for (let r = 0; r < mask.length; r++) {
     for (let c = 0; c < mask[0].length; c++) {
       if (!mask[r][c]) continue;
-      const rr = minR + r - padTop, cc = minC + c - padLeft;
-      if (rr < 0 || rr >= rows || cc < 0 || cc >= cols) continue;
-      if (!isCellEditable(rr, cc)) continue;
-      cells[rr][cc] = currentColor;
+      setCell(minR + r - padTop, minC + c - padLeft, currentColor);
     }
   }
 }
@@ -862,7 +898,7 @@ function drawHeartImagePreview(fill, c1, r1, c2, r2) {
       if (!mask[r][c]) continue;
       const rr = minR + r - padTop, cc = minC + c - padLeft;
       if (rr < 0 || rr >= rows || cc < 0 || cc >= cols) continue;
-      ctx.fillRect(cc * px, rr * px, px, px);
+      for (const [pr, pc] of symPoints(rr, cc)) ctx.fillRect(pc * px, pr * px, px, px);
     }
   }
   ctx.strokeStyle = 'rgba(59,130,246,0.8)';

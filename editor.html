@@ -205,6 +205,13 @@
       </label>
     </div>
 
+    <!-- 対称に描く（ペン・消しゴム・塗り潰し・図形）。両方オンで4つに対称。動きは script.js の setCell -->
+    <div class="opt-group" id="opt-symmetry" title="キャンバスの真ん中を軸に、鏡写しの位置にも同じように描きます">
+      <span class="opt-label">対称</span>
+      <button class="sym-btn" id="btn-sym-h" title="左右対称：縦の中心線を軸に、左右に同じように描きます">左右</button>
+      <button class="sym-btn" id="btn-sym-v" title="上下対称：横の中心線を軸に、上下に同じように描きます（左右と両方オンで4つに対称）">上下</button>
+    </div>
+
     <!-- 移動の対象（移動ツール） -->
     <div class="opt-group" id="move-target-section" style="display:none" title="選択範囲があれば、その範囲だけを動かします">
       <span class="opt-label">動かすもの</span>

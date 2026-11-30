@@ -119,6 +119,7 @@
     history: $('opt-history'), // 元に戻す・やり直し・レイヤーをクリア（いつも出す）
     brush: $('opt-brush'),
     style: $('draw-style-section'),
+    symmetry: $('opt-symmetry'), // 左右対称・上下対称（ペン・消しゴム・塗り潰し・図形）
     move: $('move-target-section'),
     bone: $('opt-bone'),
     select: $('opt-select'),
@@ -145,6 +146,7 @@
     show(optGroups.history, true);
     show(optGroups.brush, !selecting && (drawing || tool === 'shape'));
     show(optGroups.style, !selecting && drawing);
+    show(optGroups.symmetry, !selecting && (drawing || tool === 'fill' || tool === 'shape'));
     show(optGroups.move, !selecting && tool === 'move');
     show(optGroups.bone, !selecting && tool === 'bone');
     show(optGroups.select, selecting || !!selectionMask || !!clipboard);
