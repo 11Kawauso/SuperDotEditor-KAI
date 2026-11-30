@@ -2392,6 +2392,9 @@ body.dock-open .dock { display: flex; }
   flex-shrink: 0;
 }
 .sheet-close { width: 28px; padding: 0; border: none; color: var(--text-muted); }
+/* 見出しをつかんで動かせる（スマホは動かさない） */
+.sheet-header { cursor: move; user-select: none; touch-action: none; }
+.sheet-header.dragging { cursor: grabbing; }
 .sheet-body {
   padding: 14px;
   overflow-y: auto;
@@ -2581,6 +2584,7 @@ body.dock-open .dock { display: flex; }
     background: rgba(0,0,0,0.25);
   }
   .sheet { top: 8px; left: 8px; right: 8px; width: auto; max-width: none; max-height: calc(100% - 16px); }
+  .sheet-header { cursor: default; touch-action: auto; }
   .color-history { left: 8px; bottom: 10px; }
   .zoom-controls { right: 8px; bottom: 10px; }
   .confirm-modal.modal-side,

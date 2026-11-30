@@ -95,6 +95,7 @@
     sheet.style.display = '';
     sheetPage = name;
     if (phone.matches) setDockOpen(false); // スマホでは場所が重なるので、右のパネルは閉じる
+    placeSheet();
   }
   function closeSheet() {
     sheet.style.display = 'none';
@@ -107,6 +108,58 @@
     });
   });
   $('btn-sheet-close').addEventListener('click', closeSheet);
+
+  // ── 小窓を動かす（見出しをドラッグ） ──
+  // パソコン・タブレットでは、見出しをつかんでキャンバスの上の好きな所へ動かせる。置いた場所は覚えておく。
+  // スマホは場所が無いので、今までどおり上に固定する。キャンバスの外へは出さない（見出しは必ず見えるようにする）
+  const SHEET_POS_KEY = 'pixelart-sheet-pos';
+  const sheetHeader = sheet.querySelector('.sheet-header');
+  let sheetPos = null; // { x, y }（キャンバスの範囲の左上から）。null なら左上の決まった位置
+  try { sheetPos = JSON.parse(load(SHEET_POS_KEY)); } catch (err) { sheetPos = null; }
+  function placeSheet() {
+    const area = sheet.offsetParent; // キャンバスの範囲（canvas-stage）
+    if (phone.matches || !area || !sheetPos) {
+      sheet.style.left = sheet.style.top = sheet.style.maxHeight = '';
+      return;
+    }
+    const margin = 10;
+    const x = Math.max(0, Math.min(sheetPos.x, area.clientWidth - sheet.offsetWidth));
+    const y = Math.max(0, Math.min(sheetPos.y, area.clientHeight - sheetHeader.offsetHeight - margin));
+    sheet.style.left = x + 'px';
+    sheet.style.top = y + 'px';
+    sheet.style.maxHeight = Math.max(sheetHeader.offsetHeight + 40, area.clientHeight - y - margin) + 'px';
+  }
+  sheetHeader.addEventListener('pointerdown', e => {
+    if (phone.matches || e.button !== 0 || e.target.closest('button')) return; // ✕ は押せるように
+    e.preventDefault();
+    const start = { px: e.clientX, py: e.clientY, x: sheet.offsetLeft, y: sheet.offsetTop };
+    try { sheetHeader.setPointerCapture(e.pointerId); } catch (err) { /* 捕まえられなくても、見出しの上なら動かせる */ }
+    sheetHeader.classList.add('dragging');
+    const onMove = ev => {
+      sheetPos = { x: start.x + ev.clientX - start.px, y: start.y + ev.clientY - start.py };
+      placeSheet();
+    };
+    const onUp = () => {
+      sheetHeader.removeEventListener('pointermove', onMove);
+      sheetHeader.removeEventListener('pointerup', onUp);
+      sheetHeader.removeEventListener('pointercancel', onUp);
+      sheetHeader.classList.remove('dragging');
+      if (sheetPos) save(SHEET_POS_KEY, JSON.stringify({ x: sheet.offsetLeft, y: sheet.offsetTop }));
+    };
+    sheetHeader.addEventListener('pointermove', onMove);
+    sheetHeader.addEventListener('pointerup', onUp);
+    sheetHeader.addEventListener('pointercancel', onUp);
+  });
+  // 見出しをダブルクリックすると、左上の決まった位置に戻す
+  sheetHeader.addEventListener('dblclick', e => {
+    if (e.target.closest('button')) return;
+    sheetPos = null;
+    save(SHEET_POS_KEY, '');
+    placeSheet();
+  });
+  // 画面の大きさが変わったら、はみ出さないように置き直す
+  window.addEventListener('resize', () => { if (sheet.style.display !== 'none') placeSheet(); });
+  phone.addEventListener('change', placeSheet);
   // 小窓の上でホイールを回したときは、キャンバスを動かさず小窓の中をスクロールする
   sheet.addEventListener('wheel', e => e.stopPropagation());
   // 変換する画像を選んだら（最初の画面の「画像を読み込む」からでも）、変換の小窓を出す
