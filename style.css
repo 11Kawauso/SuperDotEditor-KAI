@@ -2624,3 +2624,45 @@ body.dock-open .dock { display: flex; }
    ページからは消せないので、ヘッダーの上をこの分だけ空けて、メニューを帯の下に出す。
    空けた所はヘッダーと同じ白なので、ぼけても目立たない。 */
 html.ios-standalone { --ios-top-gap: 40px; }
+
+/* ── 設定の小窓（グリッドサイズ・列や行の強調・縦横比ガイド・画像から変換・トレース）をコンパクトに ── */
+.sheet { width: 240px; }
+.sheet-header { padding: 3px 4px 3px 12px; }
+.sheet-close { height: 24px; }
+.sheet-body { padding: 10px; }
+.sheet button { height: 24px; font-size: 11px; padding: 0 6px; }
+.sheet label, .sheet .convert-check { font-size: 11px; }
+.sheet .panel-label { margin-bottom: 4px; }
+.sheet .size-input { width: 44px; height: 22px; font-size: 11px; }
+/* グリッドサイズ：8〜1024 を4つずつ2段に */
+.sheet .size-presets { grid-template-columns: repeat(4, 1fr); gap: 3px; margin-bottom: 8px; }
+.sheet .size-row { gap: 6px; margin-bottom: 4px; }
+.sheet .size-row label { width: 24px; }
+/* 列・行を強調 */
+.sheet .line-range-input { height: 24px; font-size: 11px; }
+/* 縦横比ガイド：比率は1段に */
+.sheet .aspect-presets { grid-template-columns: repeat(6, 1fr); gap: 3px; margin-bottom: 8px; }
+.sheet .aspect-presets .aspect-btn { padding: 0; }
+.sheet .aspect-row { margin-bottom: 6px; }
+.sheet .aspect-row-label { min-width: 0; width: 64px; flex-shrink: 0; }
+.sheet .aspect-row .size-input { width: 40px; }
+.sheet .aspect-result { margin-top: 6px; }
+/* 画像を選ぶ所は1行に */
+.sheet #drop-zone, .sheet #trace-drop-zone {
+  display: flex; align-items: center; justify-content: center; gap: 6px;
+  padding: 8px 6px; line-height: 1.3;
+}
+.sheet #drop-zone svg, .sheet #trace-drop-zone svg { margin: 0; width: 16px; height: 16px; flex-shrink: 0; }
+/* 色数は5つを1段に（「超レトロ」などはボタンの説明に出す） */
+.sheet .color-count-grid { grid-template-columns: repeat(5, 1fr); gap: 3px; }
+.sheet .cc-btn { height: 24px; padding: 0; }
+.sheet .cc-label { display: none; }
+.sheet .method-row { margin-bottom: 6px; }
+.sheet .convert-check { margin-top: 4px; }
+.sheet .convert-outline-options { padding: 6px; }
+.sheet .outline-opt { height: 22px; }
+/* タブレットは指で押すので、ボタンは少し大きいまま */
+.tablet-ui .sheet { width: 280px; }
+.tablet-ui .sheet button, .tablet-ui .sheet .cc-btn { height: 32px; font-size: 12px; }
+.tablet-ui .sheet .size-input, .tablet-ui .sheet .line-range-input { height: 30px; font-size: 12px; }
+.tablet-ui .sheet label, .tablet-ui .sheet .convert-check { font-size: 12px; }

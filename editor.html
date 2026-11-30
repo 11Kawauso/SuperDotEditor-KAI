@@ -392,7 +392,6 @@
             <input type="number" class="size-input" id="rows-val" min="4" max="1024" value="32">
           </div>
           <button id="btn-resize" class="primary" style="width:100%; margin-top:4px;">適用</button>
-          <div class="layer-hint">「適用」で大きさが変わります。描いた絵は残ります。小さくしてはみ出した所も、また大きくすると戻ります</div>
         </div>
 
         <!-- 縦横比ガイド -->
@@ -406,7 +405,7 @@
             <button class="aspect-btn" data-ratio="16:9">16:9</button>
           </div>
           <div class="aspect-row" title="好きな比率を入れます（1〜999）">
-            <span class="aspect-row-label">自分で決める</span>
+            <span class="aspect-row-label">カスタム</span>
             <input type="number" id="aspect-w" class="size-input" min="1" max="999" value="5" inputmode="numeric" aria-label="横の比">
             <span>:</span>
             <input type="number" id="aspect-h" class="size-input" min="1" max="999" value="4" inputmode="numeric" aria-label="縦の比">
@@ -424,7 +423,6 @@
           </div>
           <label class="convert-check"><input type="checkbox" id="aspect-dim" checked style="accent-color:var(--accent)"> 外側のマスを薄くする</label>
           <div class="aspect-result" id="aspect-result"></div>
-          <div class="layer-hint">見るためだけの表示です。描いた絵や保存には影響しません</div>
         </div>
 
         <!-- 定規で強調 -->
@@ -438,7 +436,6 @@
             <input type="text" id="row-range-input" class="line-range-input" inputmode="numeric" placeholder="例：5 / 5-12" autocomplete="off">
           </div>
           <button id="btn-line-clear" style="width:100%; margin-top:6px;">強調を解除</button>
-          <div class="layer-hint">左上が (1,1) です。定規をクリック・ドラッグしても選べます</div>
         </div>
 
         <!-- 画像から変換 -->
@@ -447,7 +444,7 @@
             <svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
               <path d="M4 17v2a1 1 0 001 1h14a1 1 0 001-1v-2M12 4v12m-4-4l4-4 4 4"/>
             </svg>
-            クリックまたは<br>ドロップで画像を選択
+            <span>クリックかドロップで画像を選ぶ</span>
             <input type="file" id="file-input" accept="image/*" style="display:none">
           </div>
           <div style="margin-top:8px;">
@@ -465,11 +462,11 @@
             <div id="convert-count-group">
               <div class="panel-label" style="margin-bottom:4px;">色数</div>
               <div class="color-count-grid">
-                <button class="cc-btn" data-colors="8"><span class="cc-num">8色</span><span class="cc-label">超レトロ</span></button>
-                <button class="cc-btn" data-colors="16"><span class="cc-num">16色</span><span class="cc-label">レトロ</span></button>
-                <button class="cc-btn active" data-colors="32"><span class="cc-num">32色</span><span class="cc-label">標準</span></button>
-                <button class="cc-btn" data-colors="64"><span class="cc-num">64色</span><span class="cc-label">高品質</span></button>
-                <button class="cc-btn" data-colors="128"><span class="cc-num">128色</span><span class="cc-label">超高品質</span></button>
+                <button class="cc-btn" data-colors="8" title="8色（超レトロ）"><span class="cc-num">8色</span><span class="cc-label">超レトロ</span></button>
+                <button class="cc-btn" data-colors="16" title="16色（レトロ）"><span class="cc-num">16色</span><span class="cc-label">レトロ</span></button>
+                <button class="cc-btn active" data-colors="32" title="32色（標準）"><span class="cc-num">32色</span><span class="cc-label">標準</span></button>
+                <button class="cc-btn" data-colors="64" title="64色（高品質）"><span class="cc-num">64色</span><span class="cc-label">高品質</span></button>
+                <button class="cc-btn" data-colors="128" title="128色（超高品質）"><span class="cc-num">128色</span><span class="cc-label">超高品質</span></button>
               </div>
             </div>
 
@@ -507,12 +504,11 @@
                 <button class="outline-opt active" data-outline-inner="mid">普通</button>
                 <button class="outline-opt" data-outline-inner="high">多め</button>
               </div>
-              <div class="layer-hint">外側の線は、背景が透明か1色の画像で付きます</div>
             </div>
 
             <label style="display:flex; align-items:center; gap:6px; cursor:pointer; margin-top:8px;">
               <input type="checkbox" id="convert-resize-canvas" checked style="accent-color:var(--accent)">
-              画像サイズに合わせてキャンバスサイズを変更
+              キャンバスを画像の大きさに合わせる
             </label>
             <button id="btn-convert" class="primary" style="width:100%; margin-top:8px;" disabled>変換する</button>
           </div>
@@ -524,12 +520,12 @@
             <svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
               <path d="M4 17v2a1 1 0 001 1h14a1 1 0 001-1v-2M12 4v12m-4-4l4-4 4 4"/>
             </svg>
-            クリックまたは<br>ドロップで参考画像を選択
+            <span>クリックかドロップで画像を選ぶ</span>
             <input type="file" id="trace-file-input" accept="image/*" style="display:none">
           </div>
           <label style="display:flex; align-items:center; gap:6px; cursor:pointer; margin-top:8px;">
             <input type="checkbox" id="trace-resize-canvas" style="accent-color:var(--accent)">
-            画像サイズに合わせてキャンバスサイズを変更
+            キャンバスを画像の大きさに合わせる
           </label>
           <div class="brush-size-row" style="margin-top:8px;">
             <span style="font-size:11px; color:var(--text-muted); white-space:nowrap;">不透明度</span>
@@ -542,7 +538,6 @@
             <button class="trace-pos-btn" data-trace-pos="above">⬆ レイヤーの上</button>
           </div>
           <button id="btn-trace-remove" class="danger" style="width:100%; margin-top:8px; display:none;">トレース画像を削除</button>
-          <div class="layer-hint">キャンバスの下描き用の参考表示です。保存には含まれません</div>
         </div>
 
       </div>
