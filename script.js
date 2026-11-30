@@ -3702,6 +3702,11 @@ const UNLOCK_SVG = '<svg viewBox="0 0 12 12" width="10" height="10" aria-hidden=
 document.getElementById('btn-keep-col').innerHTML = UNLOCK_SVG;
 document.getElementById('btn-keep-row').innerHTML = UNLOCK_SVG;
 const sameRange = (a, b) => !!(a && b && a.start === b.start && a.end === b.end);
+// 目の絵（保持中の強調の表示・非表示の切り替え）
+const EYE_SVG = '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M1 8s2.6-4.5 7-4.5S15 8 15 8s-2.6 4.5-7 4.5S1 8 1 8z" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="8" cy="8" r="2" fill="currentColor"/></svg>';
+const EYE_OFF_SVG = '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M1 8s2.6-4.5 7-4.5S15 8 15 8s-2.6 4.5-7 4.5S1 8 1 8z" fill="none" stroke="currentColor" stroke-width="1.4" opacity="0.45"/><path d="M2.5 13.5l11-11" stroke="currentColor" stroke-width="1.4"/></svg>';
+// 表示している（隠していない）保持中の強調
+const shownKept = axis => keptLines[axis].filter(k => !k.hidden);
 const isKept = (axis, r) => keptLines[axis].some(k => sameRange(k, r));
 function saveKeptLines() {
   try { localStorage.setItem(KEPT_LINES_KEY, JSON.stringify(keptLines)); } catch (err) { /* 覚えられなくても使える */ }
@@ -3724,18 +3729,38 @@ function releaseLine(axis, range) {
   renderKeptLines();
   updateLineHighlights();
 }
-// 小窓の「保持中」の一覧（押すと保持をやめる）
+// 保持中の強調を、表示する・隠す（保持したまま、キャンバスと定規から消す）
+function toggleKeptVisible(axis, range) {
+  const k = keptLines[axis].find(x => sameRange(x, range));
+  if (!k) return;
+  if (k.hidden) delete k.hidden; else k.hidden = true;
+  saveKeptLines();
+  renderKeptLines();
+  updateLineHighlights();
+}
+// 小窓の「保持中」の一覧。1つずつ1行で並べ、左の鍵で保持をやめ、右の目で表示・非表示を切り替える
 function renderKeptLines() {
   ['col', 'row'].forEach(axis => {
     const box = document.getElementById(`kept-${axis}`);
     box.innerHTML = '';
     keptLines[axis].forEach(r => {
-      const chip = document.createElement('button');
-      chip.className = 'kept-chip';
-      chip.title = 'この強調の保持をやめる';
-      chip.innerHTML = `${LOCK_SVG}<span>${formatLineRange(r)}</span>`;
-      chip.addEventListener('click', () => releaseLine(axis, r));
-      box.appendChild(chip);
+      const row = document.createElement('div');
+      row.className = 'kept-item' + (r.hidden ? ' hidden' : '');
+      const release = document.createElement('button');
+      release.className = 'kept-release';
+      release.title = 'この強調の保持をやめる';
+      release.innerHTML = LOCK_SVG;
+      release.addEventListener('click', () => releaseLine(axis, r));
+      const label = document.createElement('span');
+      label.className = 'kept-label';
+      label.textContent = formatLineRange(r);
+      const eye = document.createElement('button');
+      eye.className = 'kept-eye';
+      eye.title = r.hidden ? 'この強調を表示する' : 'この強調を隠す（保持はしたまま）';
+      eye.innerHTML = r.hidden ? EYE_OFF_SVG : EYE_SVG;
+      eye.addEventListener('click', () => toggleKeptVisible(axis, r));
+      row.append(release, label, eye);
+      box.appendChild(row);
     });
     document.getElementById(`kept-row-${axis}`).style.display = keptLines[axis].length ? '' : 'none';
   });
@@ -3780,7 +3805,7 @@ function updateLineHighlights() {
   // 保持した強調も同じように帯で出す
   keptLayer.innerHTML = '';
   [['col', cols, true], ['row', rows, false]].forEach(([axis, total, vertical]) => {
-    keptLines[axis].forEach(r => {
+    shownKept(axis).forEach(r => {
       if (r.start > total) return;
       const el = document.createElement('div');
       el.className = 'line-highlight kept';
@@ -3872,11 +3897,11 @@ function drawRulers() {
   const layout = layoutRulers();
   if (layout.top) {
     drawRuler(rulerTop, cols, cell, layout.top.offset,
-      lineHighlight.col, rulerHover && rulerHover.col, true, colors, keptLines.col);
+      lineHighlight.col, rulerHover && rulerHover.col, true, colors, shownKept('col'));
   }
   if (layout.left) {
     drawRuler(rulerLeft, rows, cell, layout.left.offset,
-      lineHighlight.row, rulerHover && rulerHover.row, false, colors, keptLines.row);
+      lineHighlight.row, rulerHover && rulerHover.row, false, colors, shownKept('row'));
   }
   placeRulerLocks(layout, cell);
 }
@@ -3910,8 +3935,9 @@ function placeRulerLocks(layout, cell) {
     b.addEventListener('click', () => (kept ? releaseLine(axis, range) : keepLine(axis, range)));
     rulerLocks.appendChild(b);
   };
-  keptLines.col.forEach(r => add('col', r, true, true));
-  keptLines.row.forEach(r => add('row', r, true, false));
+  // 隠している保持中の強調には、定規の鍵も出さない（小窓の一覧から表示に戻せる）
+  shownKept('col').forEach(r => add('col', r, true, true));
+  shownKept('row').forEach(r => add('row', r, true, false));
   if (lineHighlight.col && !isKept('col', lineHighlight.col)) add('col', lineHighlight.col, false, true);
   if (lineHighlight.row && !isKept('row', lineHighlight.row)) add('row', lineHighlight.row, false, false);
 }

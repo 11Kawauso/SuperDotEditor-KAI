@@ -665,22 +665,41 @@ body.tetris-stage .ruler-locks { display: none !important; }
 /* 列・行を強調の小窓：鍵ボタンと、保持中の一覧 */
 .line-keep-btn { width: 24px; flex-shrink: 0; padding: 0; color: rgb(200, 110, 0); }
 .line-keep-btn svg { width: 12px; height: 12px; }
-.kept-lines { margin: 4px 0 2px; padding-top: 6px; border-top: 1px solid var(--border); }
+.kept-lines { margin: 8px 0 0; padding-top: 6px; border-top: 1px solid var(--border); }
 .kept-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; font-size: 11px; color: var(--text-muted); }
 .sheet .kept-head button { height: 20px; font-size: 10px; padding: 0 6px; }
-.kept-row { display: flex; align-items: flex-start; gap: 6px; margin-bottom: 4px; }
-.kept-axis { width: 16px; flex-shrink: 0; font-size: 11px; color: var(--text-muted); line-height: 22px; }
-.kept-chips { display: flex; flex-wrap: wrap; gap: 3px; min-width: 0; }
-.sheet .kept-chip {
-  height: 22px;
-  padding: 0 6px;
-  gap: 3px;
-  font-size: 11px;
-  color: rgb(160, 90, 0);
+/* 「強調を解除」は、今の強調（入力欄）のすぐ下に置く */
+.sheet .line-clear-btn { width: 100%; margin-top: 2px; }
+/* 保持中の一覧：列・行ごとに、1つずつ1行で縦に並べる */
+.kept-group { margin-bottom: 4px; }
+.kept-axis { font-size: 10px; color: var(--text-muted); margin: 2px 0; }
+.kept-list { display: flex; flex-direction: column; gap: 3px; }
+.kept-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 2px 0 2px;
+  border: 1px solid rgba(230, 140, 0, 0.6);
+  border-radius: var(--radius);
   background: rgba(255, 190, 0, 0.18);
-  border-color: rgba(230, 140, 0, 0.6);
 }
-.sheet .kept-chip:hover { background: rgba(255, 190, 0, 0.35); }
+.kept-item.hidden { background: var(--surface); border-color: var(--border-strong); border-style: dashed; }
+.kept-label { flex: 1; min-width: 0; font-size: 11px; color: rgb(160, 90, 0); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kept-item.hidden .kept-label { color: var(--text-muted); }
+.sheet .kept-release, .sheet .kept-eye {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: rgb(200, 110, 0);
+  flex-shrink: 0;
+}
+.sheet .kept-release:hover, .sheet .kept-eye:hover { background: rgba(255, 190, 0, 0.3); }
+.kept-item.hidden .kept-release, .kept-item.hidden .kept-eye { color: var(--text-muted); }
+.tablet-ui .kept-item { height: 32px; }
+.tablet-ui .sheet .kept-release, .tablet-ui .sheet .kept-eye { width: 28px; height: 28px; }
 
 /* 中心線（キャンバスの縦・横の真ん中）。偶数マスは境目に1本の線、奇数マスは真ん中の列・行を色付けして
    両側に線を引く。グリッド線や列・行の強調（黄色）と見分けやすいよう青にする。 */
