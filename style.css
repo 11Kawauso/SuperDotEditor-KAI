@@ -2663,6 +2663,9 @@ html.ios-standalone { --ios-top-gap: 40px; }
 .sheet .outline-opt { height: 22px; }
 /* タブレットは指で押すので、ボタンは少し大きいまま */
 .tablet-ui .sheet { width: 280px; }
+/* 列・行を強調は入れる所が2つだけなので、もっと細くする */
+.sheet[data-page="highlight"] { width: 180px; }
+.tablet-ui .sheet[data-page="highlight"] { width: 210px; }
 .tablet-ui .sheet button, .tablet-ui .sheet .cc-btn { height: 32px; font-size: 12px; }
 .tablet-ui .sheet .size-input, .tablet-ui .sheet .line-range-input { height: 30px; font-size: 12px; }
 .tablet-ui .sheet label, .tablet-ui .sheet .convert-check { font-size: 12px; }

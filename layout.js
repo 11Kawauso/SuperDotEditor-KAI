@@ -93,6 +93,7 @@
     sheetPages.forEach(p => { p.style.display = p === page ? '' : 'none'; });
     $('sheet-title').textContent = page.dataset.sheetTitle;
     sheet.style.display = '';
+    sheet.dataset.page = name; // 中身によって横幅を変える（style.css の .sheet[data-page=…]）
     sheetPage = name;
     if (phone.matches) setDockOpen(false); // スマホでは場所が重なるので、右のパネルは閉じる
     placeSheet();
