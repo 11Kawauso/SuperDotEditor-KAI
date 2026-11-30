@@ -300,6 +300,8 @@
     <button class="ruler-corner" id="ruler-corner" title="定規の強調表示を解除"></button>
     <canvas class="ruler ruler-top" id="ruler-top" title="クリックでその列を強調（ドラッグで範囲）"></canvas>
     <canvas class="ruler ruler-left" id="ruler-left" title="クリックでその行を強調（ドラッグで範囲）"></canvas>
+    <!-- 定規の上の鍵ボタン（強調中の列・行を保持する・保持をやめる。script.js の placeRulerLocks） -->
+    <div class="ruler-locks" id="ruler-locks"></div>
     <div class="canvas-area" id="canvas-area">
       <div class="canvas-scroll-pad">
         <div id="canvas-wrap">
@@ -311,6 +313,8 @@
           <!-- ボーンで動かしたポーズの下書き（bones.js） -->
           <canvas id="canvas-pose"></canvas>
           <div id="canvas-grid"></div>
+          <!-- 保持した列・行の強調（script.js の updateLineHighlights） -->
+          <div id="kept-highlights"></div>
           <div class="line-highlight" id="col-highlight" style="display:none"></div>
           <div class="line-highlight" id="row-highlight" style="display:none"></div>
           <!-- 中心線（位置と形は script.js の updateCenterLines が決める） -->
@@ -430,12 +434,20 @@
           <div class="line-input-row">
             <label for="col-range-input">列</label>
             <input type="text" id="col-range-input" class="line-range-input" inputmode="numeric" placeholder="例：60 / 60-80" autocomplete="off">
+            <button class="line-keep-btn" id="btn-keep-col" disabled title="この列の強調を保持する（ほかの列も続けて強調できます）"></button>
           </div>
           <div class="line-input-row">
             <label for="row-range-input">行</label>
             <input type="text" id="row-range-input" class="line-range-input" inputmode="numeric" placeholder="例：5 / 5-12" autocomplete="off">
+            <button class="line-keep-btn" id="btn-keep-row" disabled title="この行の強調を保持する（ほかの行も続けて強調できます）"></button>
           </div>
-          <button id="btn-line-clear" style="width:100%; margin-top:6px;">強調を解除</button>
+          <!-- 保持している強調（鍵を押したもの）。列と行に分けて出す。script.js の renderKeptLines -->
+          <div class="kept-lines" id="kept-lines" style="display:none">
+            <div class="kept-head"><span>保持中</span><button id="btn-kept-clear" title="保持している強調を全部やめる">すべて解除</button></div>
+            <div class="kept-row" id="kept-row-col"><span class="kept-axis">列</span><div class="kept-chips" id="kept-col"></div></div>
+            <div class="kept-row" id="kept-row-row"><span class="kept-axis">行</span><div class="kept-chips" id="kept-row"></div></div>
+          </div>
+          <button id="btn-line-clear" style="width:100%; margin-top:6px;" title="保持していない強調を消します">強調を解除</button>
         </div>
 
         <!-- 画像から変換 -->

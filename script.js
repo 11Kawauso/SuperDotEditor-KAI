@@ -3686,6 +3686,61 @@ const RULER_H = 18; // 上の定規の高さ
 
 // 強調中の範囲（1始まり、両端を含む）。nullなら強調なし
 const lineHighlight = { col: null, row: null };
+// 保持した強調（鍵を押して残したもの）。列・行それぞれ {start, end} の一覧。このブラウザに覚えておく
+const KEPT_LINES_KEY = 'pixelart-kept-lines';
+const validRange = r => r && Number.isInteger(r.start) && Number.isInteger(r.end) && r.start >= 1 && r.end >= r.start;
+let keptLines = { col: [], row: [] };
+try {
+  const k = JSON.parse(localStorage.getItem(KEPT_LINES_KEY));
+  if (k) keptLines = { col: (k.col || []).filter(validRange), row: (k.row || []).filter(validRange) };
+} catch (err) { /* 読めなければ空 */ }
+const keptLayer = document.getElementById('kept-highlights');
+const rulerLocks = document.getElementById('ruler-locks');
+// 鍵の絵（閉じた鍵＝保持中、開いた鍵＝押すと保持する）
+const LOCK_SVG = '<svg viewBox="0 0 12 12" width="10" height="10" aria-hidden="true"><rect x="2" y="5.5" width="8" height="5.5" rx="1" fill="currentColor"/><path d="M3.8 5.5V3.9a2.2 2.2 0 0 1 4.4 0v1.6" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>';
+const UNLOCK_SVG = '<svg viewBox="0 0 12 12" width="10" height="10" aria-hidden="true"><rect x="2" y="5.5" width="8" height="5.5" rx="1" fill="currentColor"/><path d="M3.8 5.5V3.9a2.2 2.2 0 0 1 4.3-.7" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>';
+document.getElementById('btn-keep-col').innerHTML = UNLOCK_SVG;
+document.getElementById('btn-keep-row').innerHTML = UNLOCK_SVG;
+const sameRange = (a, b) => !!(a && b && a.start === b.start && a.end === b.end);
+const isKept = (axis, r) => keptLines[axis].some(k => sameRange(k, r));
+function saveKeptLines() {
+  try { localStorage.setItem(KEPT_LINES_KEY, JSON.stringify(keptLines)); } catch (err) { /* 覚えられなくても使える */ }
+}
+// 今の強調を保持する（保持したら、次の列・行を選べるよう今の強調は空にする）
+function keepLine(axis, range) {
+  if (!range) return;
+  if (!isKept(axis, range)) {
+    keptLines[axis].push({ start: range.start, end: range.end });
+    keptLines[axis].sort((a, b) => a.start - b.start || a.end - b.end);
+    saveKeptLines();
+  }
+  (axis === 'col' ? colRangeInput : rowRangeInput).value = '';
+  setLineHighlight(axis, null);
+  renderKeptLines();
+}
+function releaseLine(axis, range) {
+  keptLines[axis] = keptLines[axis].filter(k => !sameRange(k, range));
+  saveKeptLines();
+  renderKeptLines();
+  updateLineHighlights();
+}
+// 小窓の「保持中」の一覧（押すと保持をやめる）
+function renderKeptLines() {
+  ['col', 'row'].forEach(axis => {
+    const box = document.getElementById(`kept-${axis}`);
+    box.innerHTML = '';
+    keptLines[axis].forEach(r => {
+      const chip = document.createElement('button');
+      chip.className = 'kept-chip';
+      chip.title = 'この強調の保持をやめる';
+      chip.innerHTML = `${LOCK_SVG}<span>${formatLineRange(r)}</span>`;
+      chip.addEventListener('click', () => releaseLine(axis, r));
+      box.appendChild(chip);
+    });
+    document.getElementById(`kept-row-${axis}`).style.display = keptLines[axis].length ? '' : 'none';
+  });
+  document.getElementById('kept-lines').style.display = keptLines.col.length || keptLines.row.length ? '' : 'none';
+}
 let rulerHover = null; // カーソルのあるマス {col, row}（0始まり）
 let rulerDrawPending = false;
 
@@ -3722,7 +3777,20 @@ function updateLineHighlights() {
   };
   place(colHighlight, lineHighlight.col, cols, true);
   place(rowHighlight, lineHighlight.row, rows, false);
+  // 保持した強調も同じように帯で出す
+  keptLayer.innerHTML = '';
+  [['col', cols, true], ['row', rows, false]].forEach(([axis, total, vertical]) => {
+    keptLines[axis].forEach(r => {
+      if (r.start > total) return;
+      const el = document.createElement('div');
+      el.className = 'line-highlight kept';
+      keptLayer.appendChild(el);
+      place(el, r, total, vertical);
+    });
+  });
   rulerCorner.classList.toggle('has-highlight', !!(lineHighlight.col || lineHighlight.row));
+  document.getElementById('btn-keep-col').disabled = !lineHighlight.col;
+  document.getElementById('btn-keep-row').disabled = !lineHighlight.row;
   scheduleRulerDraw();
 }
 
@@ -3758,6 +3826,15 @@ function clearLineHighlights() {
 }
 document.getElementById('btn-line-clear').addEventListener('click', clearLineHighlights);
 rulerCorner.addEventListener('click', clearLineHighlights);
+document.getElementById('btn-keep-col').addEventListener('click', () => keepLine('col', lineHighlight.col));
+document.getElementById('btn-keep-row').addEventListener('click', () => keepLine('row', lineHighlight.row));
+document.getElementById('btn-kept-clear').addEventListener('click', () => {
+  keptLines = { col: [], row: [] };
+  saveKeptLines();
+  renderKeptLines();
+  updateLineHighlights();
+});
+renderKeptLines();
 
 // ── 定規の描画 ──
 function scheduleRulerDraw() {
@@ -3795,12 +3872,48 @@ function drawRulers() {
   const layout = layoutRulers();
   if (layout.top) {
     drawRuler(rulerTop, cols, cell, layout.top.offset,
-      lineHighlight.col, rulerHover && rulerHover.col, true, colors);
+      lineHighlight.col, rulerHover && rulerHover.col, true, colors, keptLines.col);
   }
   if (layout.left) {
     drawRuler(rulerLeft, rows, cell, layout.left.offset,
-      lineHighlight.row, rulerHover && rulerHover.row, false, colors);
+      lineHighlight.row, rulerHover && rulerHover.row, false, colors, keptLines.row);
   }
+  placeRulerLocks(layout, cell);
+}
+
+// 定規の上の鍵ボタン：今の強調には開いた鍵（押すと保持）、保持した強調には閉じた鍵（押すと保持をやめる）を、
+// その列・行の真ん中に小さく出す。見えている所の分だけ作る
+function placeRulerLocks(layout, cell) {
+  rulerLocks.innerHTML = '';
+  const add = (axis, range, kept, horizontal) => {
+    const lay = horizontal ? layout.top : layout.left;
+    const ruler = horizontal ? rulerTop : rulerLeft;
+    const count = horizontal ? cols : rows;
+    if (!lay || !range || range.start > count) return;
+    const center = lay.offset + ((range.start - 1) + (Math.min(range.end, count) - range.start + 1) / 2) * cell;
+    const length = horizontal ? ruler.offsetWidth : ruler.offsetHeight;
+    if (center < 0 || center > length) return; // 見えていない
+    const b = document.createElement('button');
+    b.className = 'ruler-lock' + (kept ? ' kept' : '');
+    b.innerHTML = kept ? LOCK_SVG : UNLOCK_SVG;
+    const label = `${horizontal ? '列' : '行'} ${formatLineRange(range)}`;
+    b.title = kept ? `${label}の保持をやめる` : `${label}の強調を保持する`;
+    const size = 14;
+    if (horizontal) {
+      b.style.left = `${ruler.offsetLeft + center - size / 2}px`;
+      b.style.top = `${ruler.offsetTop + (RULER_H - size) / 2}px`;
+    } else {
+      b.style.left = `${ruler.offsetLeft + (RULER_W - size) / 2}px`;
+      b.style.top = `${ruler.offsetTop + center - size / 2}px`;
+    }
+    b.addEventListener('pointerdown', e => e.stopPropagation());
+    b.addEventListener('click', () => (kept ? releaseLine(axis, range) : keepLine(axis, range)));
+    rulerLocks.appendChild(b);
+  };
+  keptLines.col.forEach(r => add('col', r, true, true));
+  keptLines.row.forEach(r => add('row', r, true, false));
+  if (lineHighlight.col && !isKept('col', lineHighlight.col)) add('col', lineHighlight.col, false, true);
+  if (lineHighlight.row && !isKept('row', lineHighlight.row)) add('row', lineHighlight.row, false, false);
 }
 
 // 定規をキャンバスの上辺・左辺に付けて置く。キャンバスの端が見えている範囲の外に
@@ -3846,7 +3959,7 @@ function layoutRulers() {
 }
 
 // horizontal: 上の定規（列）ならtrue。offset: 定規の端から見たキャンバスの端の位置
-function drawRuler(cv, count, cell, offset, range, hover, horizontal, colors) {
+function drawRuler(cv, count, cell, offset, range, hover, horizontal, colors, kept = []) {
   const { ctx, w, h } = prepareRulerCanvas(cv);
   const length = horizontal ? w : h;
   const thick = horizontal ? h : w;
@@ -3856,7 +3969,11 @@ function drawRuler(cv, count, cell, offset, range, hover, horizontal, colors) {
     else ctx.fillRect(across, pos, depth, size);
   };
 
-  // 強調中の範囲とカーソル位置
+  // 保持した強調・強調中の範囲とカーソル位置
+  ctx.fillStyle = 'rgba(255, 190, 0, 0.3)';
+  kept.forEach(k => {
+    if (k.start <= count) fill(offset + (k.start - 1) * cell, (Math.min(k.end, count) - k.start + 1) * cell, 0, thick);
+  });
   if (range && range.start <= count) {
     ctx.fillStyle = 'rgba(255, 190, 0, 0.45)';
     fill(offset + (range.start - 1) * cell, (Math.min(range.end, count) - range.start + 1) * cell, 0, thick);
