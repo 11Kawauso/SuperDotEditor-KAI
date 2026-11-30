@@ -374,6 +374,7 @@ function updateGridOverlay() {
   // 1マスの表示サイズやマス数が変わったので、定規と列・行の強調も合わせる
   updateLineHighlights();
   updateCenterLines();
+  if (window.aspectGuideReady) updateAspectGuide(); // マス数が変わると範囲も変わる（準備ができてから）
 }
 
 // ── 中心線 ──
@@ -4891,6 +4892,102 @@ function restoreCanvasScreenPos(target) {
 document.getElementById('show-checker').addEventListener('change', e => {
   cBg.style.visibility = e.target.checked ? 'visible' : 'hidden';
 });
+
+// ── 縦横比ガイド（「キャンバス」メニュー） ─────────────
+// 1:1・16:9 などの比率の範囲をキャンバスの上に枠で示し、外側のマスを薄くする（見るためだけ。絵は変えない）。
+// 範囲は「比率をそのまま整数倍した大きさ」のうち、キャンバスに入る一番大きいもの（16:9 なら 16×9、32×18 …）。
+// それも入らないときは、入る中で一番近い大きさにする。設定はこのブラウザに覚えておく
+const ASPECT_KEY = 'pixelart-aspect-guide';
+const aspectGuide = document.getElementById('aspect-guide');
+const aspectArea = document.getElementById('aspect-area');
+const aspectTag = document.getElementById('aspect-tag');
+const aspectResult = document.getElementById('aspect-result');
+const aspectW = document.getElementById('aspect-w');
+const aspectH = document.getElementById('aspect-h');
+const aspectDim = document.getElementById('aspect-dim');
+let aspect = { on: false, w: 16, h: 9, orient: 'land', anchor: 'tl', dim: true };
+try { aspect = { ...aspect, ...JSON.parse(localStorage.getItem(ASPECT_KEY)) }; } catch (err) { /* 読めなければ初期値 */ }
+
+const gcd = (a, b) => (b ? gcd(b, a % b) : a);
+// 向きを当てはめた比率（横長なら大きいほうが横）
+function aspectRatio() {
+  const big = Math.max(aspect.w, aspect.h), small = Math.min(aspect.w, aspect.h);
+  return aspect.orient === 'port' ? [small, big] : [big, small];
+}
+// 選んだ比率の範囲（マス）。{ x, y, w, h, exact }
+function aspectRect() {
+  const [a, b] = aspectRatio();
+  const g = gcd(a, b), ua = a / g, ub = b / g;
+  const k = Math.min(Math.floor(cols / ua), Math.floor(rows / ub));
+  let w, h, exact = true;
+  if (k >= 1) { w = ua * k; h = ub * k; }
+  else {
+    exact = false; // 比率のいちばん小さい形も入らない → 入る中で近い大きさ
+    if (cols / rows > a / b) { h = rows; w = Math.max(1, Math.min(cols, Math.round(rows * a / b))); }
+    else { w = cols; h = Math.max(1, Math.min(rows, Math.round(cols * b / a))); }
+  }
+  const x = aspect.anchor === 'center' ? Math.floor((cols - w) / 2) : 0;
+  const y = aspect.anchor === 'center' ? Math.floor((rows - h) / 2) : 0;
+  return { x, y, w, h, exact, label: `${a}:${b}` };
+}
+function updateAspectGuide() {
+  // 設定の画面のボタンの状態
+  const key = aspect.on ? `${aspect.w}:${aspect.h}` : 'off';
+  const presetKeys = [...document.querySelectorAll('.aspect-btn[data-ratio]')].map(b => b.dataset.ratio);
+  const isPreset = presetKeys.includes(key) || presetKeys.includes(`${aspect.h}:${aspect.w}`);
+  document.querySelectorAll('.aspect-btn[data-ratio]').forEach(b => {
+    const r = b.dataset.ratio;
+    b.classList.toggle('active', r === 'off' ? !aspect.on
+      : aspect.on && (r === `${aspect.w}:${aspect.h}` || r === `${aspect.h}:${aspect.w}`));
+  });
+  document.getElementById('btn-aspect-custom').classList.toggle('active', aspect.on && !isPreset);
+  document.querySelectorAll('[data-aspect-orient]').forEach(b => b.classList.toggle('active', b.dataset.aspectOrient === aspect.orient));
+  document.querySelectorAll('[data-aspect-anchor]').forEach(b => b.classList.toggle('active', b.dataset.aspectAnchor === aspect.anchor));
+  aspectDim.checked = aspect.dim;
+  if (!aspect.on) {
+    aspectGuide.style.display = 'none';
+    aspectResult.textContent = 'ガイドは出していません';
+    return;
+  }
+  const r = aspectRect();
+  aspectGuide.style.display = '';
+  aspectGuide.classList.toggle('dim', aspect.dim);
+  aspectArea.style.left = `${r.x / cols * 100}%`;
+  aspectArea.style.top = `${r.y / rows * 100}%`;
+  aspectArea.style.width = `${r.w / cols * 100}%`;
+  aspectArea.style.height = `${r.h / rows * 100}%`;
+  aspectTag.textContent = `${r.label}　${r.w}×${r.h}`;
+  aspectResult.textContent = `${r.label}：${r.w}×${r.h} マス`
+    + (r.exact ? '' : '（キャンバスが小さいので、ぴったりの比率ではありません）');
+}
+function setAspect(change) {
+  aspect = { ...aspect, ...change };
+  try { localStorage.setItem(ASPECT_KEY, JSON.stringify(aspect)); } catch (err) { /* 覚えられなくても使える */ }
+  updateAspectGuide();
+}
+document.querySelectorAll('.aspect-btn[data-ratio]').forEach(b => {
+  b.addEventListener('click', () => {
+    if (b.dataset.ratio === 'off') { setAspect({ on: false }); return; }
+    const [w, h] = b.dataset.ratio.split(':').map(Number);
+    aspectW.value = w; aspectH.value = h;
+    setAspect({ on: true, w, h });
+  });
+});
+// 自分で決める比率（入れた数を「使う」、または Enter）
+function useCustomAspect() {
+  const w = Math.round(Number(aspectW.value)), h = Math.round(Number(aspectH.value));
+  if (!(w >= 1 && w <= 999 && h >= 1 && h <= 999)) { showToast('比率は 1〜999 の数で入れてください', true); return; }
+  // 入れた向きのとおりに出す（5:4 なら横長、4:5 なら縦長）
+  setAspect({ on: true, w, h, orient: w >= h ? 'land' : 'port' });
+}
+document.getElementById('btn-aspect-custom').addEventListener('click', useCustomAspect);
+[aspectW, aspectH].forEach(inp => inp.addEventListener('keydown', e => { if (e.key === 'Enter') useCustomAspect(); }));
+document.querySelectorAll('[data-aspect-orient]').forEach(b => b.addEventListener('click', () => setAspect({ orient: b.dataset.aspectOrient })));
+document.querySelectorAll('[data-aspect-anchor]').forEach(b => b.addEventListener('click', () => setAspect({ anchor: b.dataset.aspectAnchor })));
+aspectDim.addEventListener('change', () => setAspect({ dim: aspectDim.checked }));
+aspectW.value = aspect.w; aspectH.value = aspect.h;
+window.aspectGuideReady = true;
+updateAspectGuide();
 
 // ── 市松模様の大きさ（「表示」メニュー） ───────────────
 const checkerSizeInput = document.getElementById('checker-size');

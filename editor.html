@@ -120,6 +120,7 @@
       <div class="menu-dropdown" style="display:none">
         <button class="menu-item" data-sheet="grid">グリッドサイズ…</button>
         <button class="menu-item" data-sheet="highlight">列・行を強調…</button>
+        <button class="menu-item" data-sheet="aspect" title="16:9 などの縦横比の範囲をキャンバスの上に示します">縦横比ガイド…</button>
       </div>
     </div>
 
@@ -315,6 +316,10 @@
           <!-- 中心線（位置と形は script.js の updateCenterLines が決める） -->
           <div class="center-line center-line-v" id="center-line-v"></div>
           <div class="center-line center-line-h" id="center-line-h"></div>
+          <!-- 縦横比ガイド（選んだ比率の範囲を枠で示し、外側を薄くする。script.js の updateAspectGuide） -->
+          <div class="aspect-guide" id="aspect-guide" style="display:none">
+            <div class="aspect-area" id="aspect-area"><span class="aspect-tag" id="aspect-tag"></span></div>
+          </div>
           <canvas id="canvas-overlay"></canvas>
         </div>
       </div>
@@ -388,6 +393,38 @@
           </div>
           <button id="btn-resize" class="primary" style="width:100%; margin-top:4px;">適用</button>
           <div class="layer-hint">「適用」で大きさが変わります。描いた絵は残ります。小さくしてはみ出した所も、また大きくすると戻ります</div>
+        </div>
+
+        <!-- 縦横比ガイド -->
+        <div class="sheet-page" data-sheet-page="aspect" data-sheet-title="縦横比ガイド">
+          <div class="aspect-presets">
+            <button class="aspect-btn" data-ratio="off">なし</button>
+            <button class="aspect-btn" data-ratio="1:1">1:1</button>
+            <button class="aspect-btn" data-ratio="2:1">2:1</button>
+            <button class="aspect-btn" data-ratio="3:2">3:2</button>
+            <button class="aspect-btn" data-ratio="4:3">4:3</button>
+            <button class="aspect-btn" data-ratio="16:9">16:9</button>
+          </div>
+          <div class="aspect-row" title="好きな比率を入れます（1〜999）">
+            <span class="aspect-row-label">自分で決める</span>
+            <input type="number" id="aspect-w" class="size-input" min="1" max="999" value="5" inputmode="numeric" aria-label="横の比">
+            <span>:</span>
+            <input type="number" id="aspect-h" class="size-input" min="1" max="999" value="4" inputmode="numeric" aria-label="縦の比">
+            <button id="btn-aspect-custom" class="aspect-btn">使う</button>
+          </div>
+          <div class="aspect-row">
+            <span class="aspect-row-label">向き</span>
+            <button class="aspect-opt" data-aspect-orient="land" title="横に長い向き（16:9 など）">横長</button>
+            <button class="aspect-opt" data-aspect-orient="port" title="縦に長い向き（9:16 など）">縦長</button>
+          </div>
+          <div class="aspect-row">
+            <span class="aspect-row-label">位置</span>
+            <button class="aspect-opt" data-aspect-anchor="tl" title="キャンバスの左上に合わせます">左上</button>
+            <button class="aspect-opt" data-aspect-anchor="center" title="キャンバスの真ん中に合わせます">中央</button>
+          </div>
+          <label class="convert-check"><input type="checkbox" id="aspect-dim" checked style="accent-color:var(--accent)"> 外側のマスを薄くする</label>
+          <div class="aspect-result" id="aspect-result"></div>
+          <div class="layer-hint">見るためだけの表示です。描いた絵や保存には影響しません</div>
         </div>
 
         <!-- 定規で強調 -->
