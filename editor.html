@@ -248,6 +248,8 @@
 
   <!-- 1段目の右端：コマの一覧・右のパネルの出し入れ（スマホでは2段目の右端） -->
   <div class="header-actions">
+    <!-- 開いている設定の小窓の名前（押すとその小窓を閉じる。layout.js の updateSheetTabs） -->
+    <div class="sheet-tabs" id="sheet-tabs" style="display:none"></div>
     <button id="btn-toggle-timeline" class="hide-mobile" title="アニメーション（コマの一覧を出す・しまう）">🎞</button>
     <button id="btn-dock-toggle" title="色とレイヤーのパネルを出す・しまう">🎨</button>
     <div class="user-chip" data-web-only id="user-chip" style="display:none">

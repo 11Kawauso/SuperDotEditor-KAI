@@ -84,89 +84,171 @@
   $('btn-file-menu').addEventListener('click', () => closeMenus());
 
   // ── メニューから開く設定の小窓 ──
-  const sheet = $('sheet');
-  const sheetPages = [...sheet.querySelectorAll('.sheet-page')];
-  let sheetPage = null;
+  // editor.html の #sheet の中の各ページ（グリッドサイズ・列や行の強調・縦横比ガイド・画像から変換・トレース）を、
+  // それぞれ別の小窓にして、いくつでも同時に出せるようにする。小窓は見出しをつかんで動かせて、場所は小窓ごとに覚える。
+  // 開いている小窓は、上の段の右（ヘッダー）にも名前のボタンを出し、そこからも閉じられる。
+  // スマホは場所が無いので、今までどおり1つだけを上に固定して出す
+  const sheetTemplate = $('sheet');
+  const sheetTabs = $('sheet-tabs');
+  const SHEET_POS_KEY = 'pixelart-sheet-pos-v2';
+  let sheetPositions = {}; // { ページ名: { x, y } }（キャンバスの範囲の左上から）。無い小窓は決まった位置
+  try { sheetPositions = JSON.parse(load(SHEET_POS_KEY)) || {}; } catch (err) { sheetPositions = {}; }
+  const saveSheetPositions = () => save(SHEET_POS_KEY, JSON.stringify(sheetPositions));
+  const sheets = {}; // ページ名 → { el, header, page, title, pos }
+  let sheetZ = 30;    // 前に出すときの重なり順（最後に触ったものが手前）
+
+  [...sheetTemplate.querySelectorAll('.sheet-page')].forEach(page => {
+    const name = page.dataset.sheetPage;
+    const el = document.createElement('div');
+    el.className = 'sheet';
+    el.dataset.page = name; // 中身によって横幅を変える（style.css の .sheet[data-page=…]）
+    el.style.display = 'none';
+    el.innerHTML = '<div class="sheet-header" title="ドラッグで動かせます（ダブルクリックで元の位置に戻ります）">'
+      + '<span class="sheet-title"></span><button class="sheet-close" title="閉じる">✕</button></div>'
+      + '<div class="sheet-body"></div>';
+    el.querySelector('.sheet-title').textContent = page.dataset.sheetTitle;
+    page.style.display = '';
+    el.querySelector('.sheet-body').appendChild(page);
+    sheetTemplate.parentElement.insertBefore(el, sheetTemplate);
+    const s = { el, header: el.querySelector('.sheet-header'), page, title: page.dataset.sheetTitle, pos: null };
+    sheets[name] = s;
+    el.querySelector('.sheet-close').addEventListener('click', () => closeSheet(name));
+    // 小窓を触ったら手前に出す
+    el.addEventListener('pointerdown', () => bringSheetToFront(name));
+    // 小窓の上でホイールを回したときは、キャンバスを動かさず小窓の中をスクロールする
+    el.addEventListener('wheel', e => e.stopPropagation());
+    setupSheetDrag(name);
+  });
+  sheetTemplate.remove(); // 中身は全部それぞれの小窓へ移した
+
+  const isSheetOpen = name => !!sheets[name] && sheets[name].el.style.display !== 'none';
+  const openSheetNames = () => Object.keys(sheets).filter(isSheetOpen);
+
+  function bringSheetToFront(name) {
+    const s = sheets[name];
+    if (s && s.el.style.zIndex !== String(sheetZ)) s.el.style.zIndex = String(++sheetZ);
+  }
+
   function openSheet(name) {
-    const page = sheetPages.find(p => p.dataset.sheetPage === name);
-    if (!page) return;
-    sheetPages.forEach(p => { p.style.display = p === page ? '' : 'none'; });
-    $('sheet-title').textContent = page.dataset.sheetTitle;
-    sheet.style.display = '';
-    sheet.dataset.page = name; // 中身によって横幅を変える（style.css の .sheet[data-page=…]）
-    sheetPage = name;
-    if (phone.matches) setDockOpen(false); // スマホでは場所が重なるので、右のパネルは閉じる
-    placeSheet();
+    const s = sheets[name];
+    if (!s) return;
+    if (phone.matches) {
+      // スマホは1つだけ（ほかは閉じる）
+      openSheetNames().forEach(n => { if (n !== name) closeSheet(n); });
+      setDockOpen(false); // 場所が重なるので、右のパネルは閉じる
+    }
+    if (!isSheetOpen(name)) {
+      // 覚えた場所が無い小窓は、開いているほかの小窓と重ならないよう少しずらして出す
+      const k = openSheetNames().length;
+      s.pos = sheetPositions[name] || { x: 10 + k * 24, y: 10 + k * 24 };
+      s.el.style.display = '';
+    }
+    bringSheetToFront(name);
+    placeSheet(name);
+    updateSheetTabs();
   }
-  function closeSheet() {
-    sheet.style.display = 'none';
-    sheetPage = null;
+  // name を省くと、全部の小窓を閉じる
+  function closeSheet(name) {
+    (name ? [name] : Object.keys(sheets)).forEach(n => {
+      if (sheets[n]) sheets[n].el.style.display = 'none';
+    });
+    updateSheetTabs();
   }
+
+  // 上の段の右に、開いている小窓の名前のボタンを出す（押すとその小窓を閉じる）。
+  // メニューの項目には、開いている小窓に印を付ける
+  function updateSheetTabs() {
+    sheetTabs.innerHTML = '';
+    openSheetNames().forEach(name => {
+      const b = document.createElement('button');
+      b.className = 'sheet-tab';
+      b.title = `「${sheets[name].title}」の小窓を閉じる`;
+      const label = document.createElement('span');
+      label.textContent = sheets[name].title;
+      const x = document.createElement('span');
+      x.className = 'sheet-tab-x';
+      x.textContent = '✕';
+      b.append(label, x);
+      b.addEventListener('click', () => closeSheet(name));
+      sheetTabs.appendChild(b);
+    });
+    sheetTabs.style.display = sheetTabs.children.length ? '' : 'none';
+    document.querySelectorAll('.menu-item[data-sheet]').forEach(item => {
+      item.classList.toggle('active', isSheetOpen(item.dataset.sheet));
+    });
+  }
+
   document.querySelectorAll('[data-sheet]').forEach(btn => {
     btn.addEventListener('click', () => {
-      if (sheetPage === btn.dataset.sheet) closeSheet(); // 同じ項目をもう一度選んだら閉じる
+      if (isSheetOpen(btn.dataset.sheet)) closeSheet(btn.dataset.sheet); // 開いている小窓を選んだら閉じる
       else openSheet(btn.dataset.sheet);
     });
   });
-  $('btn-sheet-close').addEventListener('click', closeSheet);
 
   // ── 小窓を動かす（見出しをドラッグ） ──
-  // パソコン・タブレットでは、見出しをつかんでキャンバスの上の好きな所へ動かせる。置いた場所は覚えておく。
-  // スマホは場所が無いので、今までどおり上に固定する。キャンバスの外へは出さない（見出しは必ず見えるようにする）
-  const SHEET_POS_KEY = 'pixelart-sheet-pos';
-  const sheetHeader = sheet.querySelector('.sheet-header');
-  let sheetPos = null; // { x, y }（キャンバスの範囲の左上から）。null なら左上の決まった位置
-  try { sheetPos = JSON.parse(load(SHEET_POS_KEY)); } catch (err) { sheetPos = null; }
-  function placeSheet() {
-    const area = sheet.offsetParent; // キャンバスの範囲（canvas-stage）
-    if (phone.matches || !area || !sheetPos) {
-      sheet.style.left = sheet.style.top = sheet.style.maxHeight = '';
+  // キャンバスの外へは出さない（見出しは必ず見えるようにする）。スマホは上に固定
+  function placeSheet(name) {
+    const s = sheets[name];
+    if (!s || !isSheetOpen(name)) return;
+    const el = s.el;
+    const area = el.offsetParent; // キャンバスの範囲（canvas-stage）
+    if (phone.matches || !area || !s.pos) {
+      el.style.left = el.style.top = el.style.maxHeight = '';
       return;
     }
     const margin = 10;
-    const x = Math.max(0, Math.min(sheetPos.x, area.clientWidth - sheet.offsetWidth));
-    const y = Math.max(0, Math.min(sheetPos.y, area.clientHeight - sheetHeader.offsetHeight - margin));
-    sheet.style.left = x + 'px';
-    sheet.style.top = y + 'px';
-    sheet.style.maxHeight = Math.max(sheetHeader.offsetHeight + 40, area.clientHeight - y - margin) + 'px';
+    const x = Math.max(0, Math.min(s.pos.x, area.clientWidth - el.offsetWidth));
+    const y = Math.max(0, Math.min(s.pos.y, area.clientHeight - s.header.offsetHeight - margin));
+    el.style.left = x + 'px';
+    el.style.top = y + 'px';
+    el.style.maxHeight = Math.max(s.header.offsetHeight + 40, area.clientHeight - y - margin) + 'px';
   }
-  sheetHeader.addEventListener('pointerdown', e => {
-    if (phone.matches || e.button !== 0 || e.target.closest('button')) return; // ✕ は押せるように
-    e.preventDefault();
-    const start = { px: e.clientX, py: e.clientY, x: sheet.offsetLeft, y: sheet.offsetTop };
-    try { sheetHeader.setPointerCapture(e.pointerId); } catch (err) { /* 捕まえられなくても、見出しの上なら動かせる */ }
-    sheetHeader.classList.add('dragging');
-    const onMove = ev => {
-      sheetPos = { x: start.x + ev.clientX - start.px, y: start.y + ev.clientY - start.py };
-      placeSheet();
-    };
-    const onUp = () => {
-      sheetHeader.removeEventListener('pointermove', onMove);
-      sheetHeader.removeEventListener('pointerup', onUp);
-      sheetHeader.removeEventListener('pointercancel', onUp);
-      sheetHeader.classList.remove('dragging');
-      if (sheetPos) save(SHEET_POS_KEY, JSON.stringify({ x: sheet.offsetLeft, y: sheet.offsetTop }));
-    };
-    sheetHeader.addEventListener('pointermove', onMove);
-    sheetHeader.addEventListener('pointerup', onUp);
-    sheetHeader.addEventListener('pointercancel', onUp);
-  });
-  // 見出しをダブルクリックすると、左上の決まった位置に戻す
-  sheetHeader.addEventListener('dblclick', e => {
-    if (e.target.closest('button')) return;
-    sheetPos = null;
-    save(SHEET_POS_KEY, '');
-    placeSheet();
-  });
+  function setupSheetDrag(name) {
+    const s = sheets[name];
+    const header = s.header;
+    header.addEventListener('pointerdown', e => {
+      if (phone.matches || e.button !== 0 || e.target.closest('button')) return; // ✕ は押せるように
+      e.preventDefault();
+      const start = { px: e.clientX, py: e.clientY, x: s.el.offsetLeft, y: s.el.offsetTop };
+      try { header.setPointerCapture(e.pointerId); } catch (err) { /* 捕まえられなくても、見出しの上なら動かせる */ }
+      header.classList.add('dragging');
+      const onMove = ev => {
+        s.pos = { x: start.x + ev.clientX - start.px, y: start.y + ev.clientY - start.py };
+        placeSheet(name);
+      };
+      const onUp = () => {
+        header.removeEventListener('pointermove', onMove);
+        header.removeEventListener('pointerup', onUp);
+        header.removeEventListener('pointercancel', onUp);
+        header.classList.remove('dragging');
+        sheetPositions[name] = { x: s.el.offsetLeft, y: s.el.offsetTop };
+        saveSheetPositions();
+      };
+      header.addEventListener('pointermove', onMove);
+      header.addEventListener('pointerup', onUp);
+      header.addEventListener('pointercancel', onUp);
+    });
+    // 見出しをダブルクリックすると、決まった位置（左上）に戻す
+    header.addEventListener('dblclick', e => {
+      if (e.target.closest('button')) return;
+      delete sheetPositions[name];
+      saveSheetPositions();
+      s.pos = { x: 10, y: 10 };
+      placeSheet(name);
+    });
+  }
   // 画面の大きさが変わったら、はみ出さないように置き直す
-  window.addEventListener('resize', () => { if (sheet.style.display !== 'none') placeSheet(); });
-  phone.addEventListener('change', placeSheet);
-  // 小窓の上でホイールを回したときは、キャンバスを動かさず小窓の中をスクロールする
-  sheet.addEventListener('wheel', e => e.stopPropagation());
+  window.addEventListener('resize', () => openSheetNames().forEach(placeSheet));
+  phone.addEventListener('change', () => {
+    // スマホになったら1つだけにする
+    if (phone.matches) openSheetNames().slice(0, -1).forEach(closeSheet);
+    openSheetNames().forEach(placeSheet);
+  });
+  updateSheetTabs();
   // 変換する画像を選んだら（最初の画面の「画像を読み込む」からでも）、変換の小窓を出す
   $('file-input').addEventListener('change', () => openSheet('convert'));
   // スマホでは小窓がキャンバスを隠すので、変換したら閉じて結果を見せる
-  $('btn-convert').addEventListener('click', () => { if (phone.matches) closeSheet(); });
+  $('btn-convert').addEventListener('click', () => { if (phone.matches) closeSheet('convert'); });
 
   // ── 今の道具の設定の出し分け ──
   const optGroups = {
