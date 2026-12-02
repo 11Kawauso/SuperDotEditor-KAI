@@ -253,14 +253,34 @@
     updateScrollPadding(); // キャンバスエリアの大きさが変わったので余白を取り直す
     restoreCanvasScreenPos(anchor);
     if (open) updateLayerThumbnails();
+    placeColorHistory();
   }
   btnDock.addEventListener('click', () => setDockOpen(!body.classList.contains('dock-open'), true));
+
+  // ── 色の履歴の置き場所 ──
+  // パソコン・タブレットで右のパネルを出している間は、パネルのいちばん上に横に並べる（大きい今の色が左）。
+  // パネルをしまっているときと、スマホ（パネルは下から出す）、縦向きのタブレット（パネルが下で欄が横に並ぶ）では、
+  // 今までどおりキャンバスの左下に縦に出す
+  const portraitDock = matchMedia('(orientation: portrait) and (min-width: 641px)'); // style.css の縦向きの並びと揃える
+  const colorHistory = $('color-history');
+  const historySlot = $('history-slot');
+  const historyHome = colorHistory.parentElement; // キャンバスの範囲（canvas-stage）
+  const historyHomeNext = colorHistory.nextElementSibling;
+  function placeColorHistory() {
+    const inDock = body.classList.contains('dock-open') && !phone.matches && !portraitDock.matches;
+    if (inDock && colorHistory.parentElement !== historySlot) historySlot.appendChild(colorHistory);
+    if (!inDock && colorHistory.parentElement !== historyHome) historyHome.insertBefore(colorHistory, historyHomeNext);
+    colorHistory.classList.toggle('in-dock', inDock);
+    historySlot.style.display = inDock ? '' : 'none';
+  }
   $('dock-backdrop').addEventListener('click', () => setDockOpen(false));
   function resetDockForScreen() {
     setDockOpen(phone.matches ? false : load(DOCK_KEY) !== '0');
   }
-  phone.addEventListener('change', resetDockForScreen);
+  phone.addEventListener('change', () => { resetDockForScreen(); placeColorHistory(); });
   resetDockForScreen();
+  portraitDock.addEventListener('change', placeColorHistory);
+  placeColorHistory();
 
   // ── 右のパネルの欄の折りたたみ（見出しを押す） ──
   const FOLD_KEY = 'pixelart-dock-folds';

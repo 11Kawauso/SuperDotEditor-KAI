@@ -561,6 +561,9 @@
        見出しを押すと、その欄を折りたためる（layout.js） -->
   <aside class="dock" id="color-dock" aria-label="色とレイヤー">
 
+    <!-- 色の履歴の置き場所（右のパネルを出している間は、キャンバスの左下からここへ移す。layout.js の placeColorHistory） -->
+    <div class="panel-section history-slot" id="history-slot"></div>
+
     <!-- ボーン（ボーンツールのときだけ表示。動きは bones.js） -->
     <div class="panel-section" id="bone-section" style="display:none">
       <div class="panel-label">ボーン</div>

@@ -933,6 +933,15 @@ body.tetris-stage .ruler-locks { display: none !important; }
 }
 
 /* 色履歴 */
+/* 右のパネルのいちばん上に置いたとき：横に並べ、大きい今の色を左にする */
+.history-slot { padding: 10px 16px; }
+.color-history.in-dock {
+  position: static;
+  flex-direction: row-reverse;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+}
 .color-history {
   position: absolute;
   left: 14px;
