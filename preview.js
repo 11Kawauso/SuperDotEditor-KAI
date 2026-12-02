@@ -1,9 +1,11 @@
 // ── プレビュー窓（今のキャンバスの絵を小さく見る） ─────────
 // 「表示 ▸ プレビュー」で出す、動かせる小窓。描いた絵（見えているレイヤーを重ねたもの）を、
 // グリッドや定規なしで表示する。描くたびにすぐ描き直す（アニメーションの再生中もそのコマが出る）。
-// 見え方は見出しのボタンで「全体」（窓に合わせる）→「×1」→「×2」→「×4」と切り替える。
+// 参考画像の窓と同じように、ホイール・ピンチで自由に拡大縮小でき、拡大中は絵をドラッグして見る場所を動かせる。
+// ダブルクリックで全体表示に戻る。見出しのボタンは「全体」→「×1」→「×2」→「×4」の切り替えで、
+// 自由に拡大したときは今の倍率（×2.5 など。1ドット＝画面の何ピクセルか）を表示し、押すと全体に戻る。
 // ×1 は1ドット＝画面の1ピクセルで、ゲームなどで実際に表示される大きさの確認に使う。
-// 窓の位置・大きさ・見え方・出しているかは、このブラウザに覚えておく。
+// 窓の位置・大きさ・倍率・出しているかは、このブラウザに覚えておく。
 // script.js の後に読み込むこと（drawCells・cMain・cols・rows などを使う）。
 (() => {
   const win = document.getElementById('preview-window');
@@ -14,12 +16,19 @@
   const btnMenu = document.getElementById('btn-menu-preview');
   const KEY = 'pixelart-preview-window';
   const HEADER_H = 28, MIN_W = 120, MIN_BODY_H = 60;
-  const MODES = ['fit', 1, 2, 4];
+  const PRESETS = [1, 2, 4];
 
+  // mode: 'fit'（窓に合わせる）か、1ドットの大きさ（画面のCSSピクセル。小数もある）
   let state = { open: false, mode: 'fit', x: null, y: null, w: 220, h: 220 };
   try { state = { ...state, ...JSON.parse(localStorage.getItem(KEY)) }; } catch (err) { /* 読めなければ初期値 */ }
-  if (!MODES.includes(state.mode)) state.mode = 'fit';
+  if (state.mode !== 'fit' && !(Number.isFinite(state.mode) && state.mode > 0)) state.mode = 'fit';
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (err) { /* 覚えられなくても使える */ } };
+
+  // 今の見え方（キャンバスの実際のピクセル単位）。s: 1ドットの大きさ、ox, oy: 絵の左上の位置。render が毎回入れ直す
+  let view = { s: 1, ox: 0, oy: 0 };
+  let zoomRaw = 1;        // ホイールやピンチで少しずつ変わる倍率（表示はこれを整数に丸めて、ドットの大きさをそろえる）
+  let centerNext = true;  // 次に描くとき、絵を真ん中に置く
+  const dpr = () => window.devicePixelRatio || 1;
 
   // 画面からはみ出さないように置く
   function layout() {
@@ -36,23 +45,86 @@
     state.open = open;
     win.style.display = open ? 'flex' : 'none';
     btnMenu.classList.toggle('active', open);
-    if (open) layout();
+    if (open) { centerNext = true; layout(); }
     save();
   }
 
-  function setMode(mode) {
+  // ── 倍率 ──
+  // 全体表示の大きさ。窓に収まる大きさで、1以上なら整数にしてくっきり見せる
+  function fitScale() {
+    const s = Math.min(cv.width / cols, cv.height / rows);
+    return s >= 1 ? Math.floor(s) : s;
+  }
+  // 小さくするのは全体か ×1 の小さいほうまで、大きくするのは全体の32倍か1ドット64ピクセルの大きいほうまで
+  function zoomLimits() {
+    const fit = fitScale();
+    return { min: Math.min(fit, dpr()), max: Math.max(fit * 32, 64 * dpr()) };
+  }
+  const roundScale = raw => (raw >= 1 ? Math.round(raw) : raw); // 1ドットが画面の何ピクセルかを整数にする
+
+  function formatZoom(n) {
+    return n >= 10 ? String(Math.round(n)) : String(Math.round(n * 10) / 10);
+  }
+  function updateModeButton() {
+    if (state.mode === 'fit') {
+      btnMode.textContent = '全体';
+      btnMode.title = '窓に合わせて全体を表示中（押すと ×1：1ドット＝1ピクセル）。ホイール・ピンチで自由に拡大できます';
+    } else {
+      btnMode.textContent = '×' + formatZoom(view.s / dpr());
+      btnMode.title = PRESETS.includes(state.mode) && state.mode !== PRESETS[PRESETS.length - 1]
+        ? `1ドット＝${btnMode.textContent.slice(1)}ピクセルで表示中（押すと次の大きさ。ダブルクリックで全体）`
+        : `1ドット＝${btnMode.textContent.slice(1)}ピクセルで表示中（押すと全体に戻る）`;
+    }
+    body.classList.toggle('zoomed', canPan());
+  }
+
+  // 全体 → ×1 → ×2 → ×4 → 全体。自由に拡大しているときは全体に戻す
+  function setPreset(mode) {
     state.mode = mode;
-    btnMode.textContent = mode === 'fit' ? '全体' : `×${mode}`;
-    btnMode.title = mode === 'fit'
-      ? '窓に合わせて全体を表示中（押すと ×1：1ドット＝1ピクセル）'
-      : `1ドット＝${mode}ピクセルで表示中（押すと次の大きさ）`;
+    if (mode !== 'fit') zoomRaw = mode * dpr();
+    centerNext = true;
     save();
     render();
   }
-  btnMode.addEventListener('click', () => setMode(MODES[(MODES.indexOf(state.mode) + 1) % MODES.length]));
+  btnMode.addEventListener('click', () => {
+    const i = PRESETS.indexOf(state.mode);
+    if (state.mode === 'fit') setPreset(PRESETS[0]);
+    else if (i >= 0 && i < PRESETS.length - 1) setPreset(PRESETS[i + 1]);
+    else setPreset('fit');
+  });
+
+  // 倍率を変える。(cx, cy)（キャンバス上の点）の下にある絵の点が動かないようにする。
+  // 2本指で拡大しながら動かすときは、その点を (tx, ty) へ移す
+  function setZoom(raw, cx, cy, base = view, tx = cx, ty = cy) {
+    const { min, max } = zoomLimits();
+    zoomRaw = Math.max(min, Math.min(max, raw));
+    const fit = fitScale();
+    if (Math.abs(zoomRaw - fit) <= fit * 0.03) { // 全体の大きさの近くなら全体表示にぴたっと合わせる
+      zoomRaw = fit;
+      state.mode = 'fit';
+    } else {
+      const s = roundScale(zoomRaw);
+      view = { s, ox: tx - (cx - base.ox) * (s / base.s), oy: ty - (cy - base.oy) * (s / base.s) };
+      state.mode = s / dpr();
+    }
+    save();
+    render();
+  }
+
+  // 絵を窓の外へ逃がさない。窓より大きい向きはすき間ができない範囲、小さい向きは窓の中に収まる範囲にする
+  function clampView() {
+    const clampAxis = (o, box, size) => {
+      const a = box - size;
+      return Math.max(Math.min(0, a), Math.min(Math.max(0, a), o));
+    };
+    view.ox = clampAxis(view.ox, cv.width, cols * view.s);
+    view.oy = clampAxis(view.oy, cv.height, rows * view.s);
+  }
+  // 絵が窓より大きくて、ドラッグで見る場所を動かせるか
+  const canPan = () => state.mode !== 'fit' && (cols * view.s > cv.width + 0.5 || rows * view.s > cv.height + 0.5);
 
   // ── 描く ──
-  // キャンバス（canvas-main）にはもう重ねた絵が描いてあるので、それを縮めて写す
+  // キャンバス（canvas-main）にはもう重ねた絵が描いてあるので、それを写す
   let checker = null;
   function checkerPattern(ctx) {
     if (!checker) {
@@ -67,30 +139,34 @@
   }
   function render() {
     if (!state.open || typeof cMain === 'undefined') return;
-    const dpr = window.devicePixelRatio || 1;
     const bw = body.clientWidth, bh = body.clientHeight;
     if (!bw || !bh) return;
-    if (cv.width !== Math.round(bw * dpr) || cv.height !== Math.round(bh * dpr)) {
-      cv.width = Math.round(bw * dpr);
-      cv.height = Math.round(bh * dpr);
+    if (cv.width !== Math.round(bw * dpr()) || cv.height !== Math.round(bh * dpr())) {
+      cv.width = Math.round(bw * dpr());
+      cv.height = Math.round(bh * dpr());
     }
+    if (state.mode === 'fit') {
+      const s = fitScale();
+      zoomRaw = s;
+      view = { s, ox: (cv.width - cols * s) / 2, oy: (cv.height - rows * s) / 2 };
+    } else {
+      if (centerNext) zoomRaw = state.mode * dpr();
+      const s = roundScale(zoomRaw);
+      if (centerNext) view = { s, ox: (cv.width - cols * s) / 2, oy: (cv.height - rows * s) / 2 };
+      else view.s = s;
+      clampView();
+    }
+    centerNext = false;
     const ctx = cv.getContext('2d');
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, cv.width, cv.height);
-    // 1ドットの大きさ（画面の実際のピクセル）。全体のときは窓に収まる大きさで、1以上なら整数にしてくっきり見せる
-    let s;
-    if (state.mode === 'fit') {
-      s = Math.min(cv.width / cols, cv.height / rows);
-      if (s >= 1) s = Math.floor(s);
-    } else {
-      s = state.mode * dpr;
-    }
-    const w = cols * s, h = rows * s;
-    const x = Math.round((cv.width - w) / 2), y = Math.round((cv.height - h) / 2);
+    const w = cols * view.s, h = rows * view.s;
+    const x = Math.round(view.ox), y = Math.round(view.oy);
     ctx.fillStyle = checkerPattern(ctx); // 透明な所の目印
     ctx.fillRect(x, y, w, h);
-    ctx.imageSmoothingEnabled = s < 1; // 縮めるときだけなめらかにする
+    ctx.imageSmoothingEnabled = view.s < 1; // 縮めるときだけなめらかにする
     ctx.drawImage(cMain, 0, 0, cMain.width, cMain.height, x, y, w, h);
+    updateModeButton();
   }
   let pending = false;
   function scheduleRender() {
@@ -106,36 +182,99 @@
     return r;
   };
 
-  // ── 窓を動かす・大きさを変える ──
+  // 画面の点 → プレビューのキャンバス上の点（実際のピクセル）
+  function canvasPoint(clientX, clientY) {
+    const r = body.getBoundingClientRect();
+    return { x: (clientX - r.left) * cv.width / (r.width || 1), y: (clientY - r.top) * cv.height / (r.height || 1) };
+  }
+
+  // ── ホイール・トラックパッドのピンチで拡大縮小（カーソルの位置を中心にする） ──
+  win.addEventListener('wheel', e => {
+    e.preventDefault(); // 窓の上でキャンバスを動かさない・ブラウザ自体を拡大しない
+    if (!state.open) return;
+    const unit = e.deltaMode === 1 ? 20 : 1;
+    const factor = Math.exp(-e.deltaY * unit * (e.ctrlKey ? 0.01 : 0.002));
+    const p = canvasPoint(e.clientX, e.clientY);
+    setZoom(zoomRaw * factor, p.x, p.y);
+  }, { passive: false });
+  body.addEventListener('dblclick', () => setPreset('fit'));
+
+  // ── 窓の上のドラッグ ──
+  // 1本指（マウス）：拡大して窓からはみ出した絵の上なら見る場所の移動、右下の角なら大きさ、それ以外は窓の移動。
+  // 2本指：拡大縮小（ピンチ）と移動
+  const pointers = new Map(); // pointerId → {x, y}
+  let gesture = null;
+
+  function beginSingle(clientX, clientY, target) {
+    const mode = target === grip ? 'resize' : (body.contains(target) && canPan() ? 'pan' : 'move');
+    gesture = { mode, px: clientX, py: clientY, x: state.x, y: state.y, w: state.w, h: state.h, ox: view.ox, oy: view.oy };
+  }
+  function pinchCenter() {
+    const [a, b] = [...pointers.values()];
+    return { c: canvasPoint((a.x + b.x) / 2, (a.y + b.y) / 2), dist: Math.hypot(a.x - b.x, a.y - b.y) || 1 };
+  }
+
   win.addEventListener('pointerdown', e => {
     if (e.button !== 0 || e.target.closest('button')) return;
     e.preventDefault();
-    const resizing = e.target === grip;
-    const start = { px: e.clientX, py: e.clientY, x: state.x, y: state.y, w: state.w, h: state.h };
     try { win.setPointerCapture(e.pointerId); } catch (err) { /* 捕まえられなくても動かせる */ }
-    const onMove = ev => {
-      const dx = ev.clientX - start.px, dy = ev.clientY - start.py;
-      if (resizing) { state.w = start.w + dx; state.h = start.h + dy; }
-      else { state.x = start.x + dx; state.y = start.y + dy; }
-      layout();
-    };
-    const onUp = () => {
-      win.removeEventListener('pointermove', onMove);
-      win.removeEventListener('pointerup', onUp);
-      win.removeEventListener('pointercancel', onUp);
-      save();
-    };
-    win.addEventListener('pointermove', onMove);
-    win.addEventListener('pointerup', onUp);
-    win.addEventListener('pointercancel', onUp);
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pointers.size === 1) beginSingle(e.clientX, e.clientY, e.target);
+    else if (pointers.size === 2) {
+      const { c, dist } = pinchCenter();
+      gesture = { mode: 'pinch', dist, cx: c.x, cy: c.y, base: { ...view }, raw: zoomRaw };
+    }
   });
-  win.addEventListener('wheel', e => e.preventDefault(), { passive: false }); // 窓の上でキャンバスを動かさない
+
+  win.addEventListener('pointermove', e => {
+    if (!pointers.has(e.pointerId)) return;
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const g = gesture;
+    if (!g) return;
+    if (g.mode === 'pinch') {
+      if (pointers.size < 2) return;
+      const { c, dist } = pinchCenter();
+      // 始めに指の間にあった絵の点を、今の指の間へ合わせる
+      setZoom(g.raw * dist / g.dist, g.cx, g.cy, g.base, c.x, c.y);
+      return;
+    }
+    const dx = e.clientX - g.px, dy = e.clientY - g.py;
+    if (g.mode === 'pan') {
+      const k = cv.width / (body.clientWidth || 1);
+      view.ox = g.ox + dx * k;
+      view.oy = g.oy + dy * k;
+      render();
+    } else if (g.mode === 'resize') {
+      state.w = g.w + dx; state.h = g.h + dy;
+      layout();
+    } else if (g.mode === 'move') {
+      state.x = g.x + dx; state.y = g.y + dy;
+      layout();
+    }
+  });
+
+  function endPointer(e) {
+    if (!pointers.has(e.pointerId)) return;
+    pointers.delete(e.pointerId);
+    if (pointers.size === 1 && gesture && gesture.mode === 'pinch') {
+      // ピンチの途中で1本離したら、残った指では見る場所の移動だけにする（窓がいきなり動かないように）
+      const [p] = [...pointers.values()];
+      beginSingle(p.x, p.y, body);
+      if (gesture.mode !== 'pan') gesture.mode = 'none';
+      return;
+    }
+    if (pointers.size) return;
+    gesture = null;
+    save();
+  }
+  win.addEventListener('pointerup', endPointer);
+  win.addEventListener('pointercancel', endPointer);
 
   document.getElementById('btn-preview-close').addEventListener('click', () => setOpen(false));
   btnMenu.addEventListener('click', () => setOpen(!state.open));
   window.addEventListener('resize', () => { if (state.open) layout(); });
 
-  setMode(state.mode);
   setOpen(state.open);
-  window.previewApi = { setOpen, render };
+  updateModeButton();
+  window.previewApi = { setOpen, render, setZoom, setPreset, get view() { return { ...view, mode: state.mode }; } };
 })();
