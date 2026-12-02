@@ -750,19 +750,24 @@
 </div>
 
 <!-- 参考画像（「画像」メニューから出す） -->
-<input type="file" id="ref-file-input" accept="image/*" style="display:none">
+<input type="file" id="ref-file-input" accept="image/*" multiple style="display:none">
 
 <!-- 参考画像ウィンドウ（ドラッグで移動・右下の角で拡大縮小） -->
 <div class="ref-window" id="ref-window" style="display:none">
   <div class="ref-header">
     <span class="ref-title">参考画像</span>
     <button class="ref-header-btn ref-zoom-btn" id="btn-ref-fit" title="全体表示に戻す（画像をダブルクリックでも戻せます）" style="display:none"></button>
-    <button class="ref-header-btn" id="btn-ref-change" title="画像を変更">📁</button>
+    <!-- 画像が2枚以上あるときだけ出す（前・何枚目か・次） -->
+    <button class="ref-header-btn ref-nav" id="btn-ref-prev" title="前の画像（←キー）" style="display:none">＜</button>
+    <span class="ref-count" id="ref-count" style="display:none"></span>
+    <button class="ref-header-btn ref-nav" id="btn-ref-next" title="次の画像（→キー）" style="display:none">＞</button>
+    <button class="ref-header-btn" id="btn-ref-delete" title="表示している画像を削除" style="display:none">🗑</button>
+    <button class="ref-header-btn" id="btn-ref-change" title="画像を追加（いくつでも。まとめて選べます）">📁</button>
     <button class="ref-header-btn" id="btn-ref-close" title="閉じる">✕</button>
   </div>
   <div class="ref-body" id="ref-body">
     <img id="ref-img" alt="参考画像" draggable="false" style="display:none">
-    <div class="ref-empty" id="ref-empty">クリックまたはドロップで<br>画像を選択</div>
+    <div class="ref-empty" id="ref-empty">クリックまたはドロップで<br>画像を追加（何枚でも）</div>
   </div>
   <div class="ref-resize" id="ref-resize" title="ドラッグで大きさを変更"></div>
 </div>

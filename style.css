@@ -1063,6 +1063,9 @@ body.tetris-stage .ruler-locks { display: none !important; }
   cursor: pointer;
 }
 .ref-header-btn:hover { background: var(--border); }
+/* 何枚目か（2/5 など） */
+.ref-count { font-size: 10px; color: var(--text-muted); min-width: 24px; text-align: center; flex-shrink: 0; }
+.ref-nav { font-size: 11px; color: var(--text-muted); }
 /* 拡大中に出る倍率表示（押すと全体表示に戻る） */
 .ref-zoom-btn {
   width: auto;

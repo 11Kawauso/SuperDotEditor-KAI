@@ -5802,31 +5802,89 @@ function setRefWindowOpen(open) {
   btnRefToggle.title = open ? '参考画像を閉じる' : '参考画像を表示';
 }
 
+// ── 参考画像は何枚でも持てる。「＜」「＞」（←→キー）で切り替え、🗑 で表示中の画像を消す ──
+let refImages = []; // { img（読み込んだ画像）, name }
+let refIndex = -1;  // 表示している画像（無ければ -1）
+const btnRefPrev = document.getElementById('btn-ref-prev');
+const btnRefNext = document.getElementById('btn-ref-next');
+const btnRefDelete = document.getElementById('btn-ref-delete');
+const refCount = document.getElementById('ref-count');
+
+// i 枚目を表示する（今の幅のまま、画像の縦横比に合う高さにして全体表示する）
+function showRefImage(i) {
+  const title = refWindow.querySelector('.ref-title');
+  const many = refImages.length > 1;
+  [btnRefPrev, btnRefNext, refCount].forEach(el => { el.style.display = many ? '' : 'none'; });
+  btnRefDelete.style.display = refImages.length ? '' : 'none';
+  if (!refImages.length) {
+    // 1枚も無い：画像を選ぶ前の表示に戻す
+    refIndex = -1;
+    refSampleCtx = null;
+    refImg.removeAttribute('src');
+    refImg.style.display = 'none';
+    refEmpty.style.display = '';
+    refBody.classList.remove('has-image', 'zoomed');
+    btnRefFit.style.display = 'none';
+    title.textContent = '参考画像';
+    refWindow.title = '';
+    return;
+  }
+  refIndex = (i + refImages.length) % refImages.length; // 端まで行ったら反対の端へ回る
+  const { img, name } = refImages[refIndex];
+  refImg.src = img.src;
+  refImg.style.display = '';
+  refEmpty.style.display = 'none';
+  refBody.classList.add('has-image');
+  prepareRefSampling(img);
+  if (!refGeom) refGeom = loadRefGeometry();
+  refGeom.h = Math.round(refGeom.w * img.naturalHeight / img.naturalWidth) + REF_HEADER_H;
+  refView.fitted = true;
+  // タイトルにファイル名を出す（textContentなのでHTMLとして解釈されない）
+  title.textContent = name;
+  refWindow.title = name;
+  refCount.textContent = `${refIndex + 1}/${refImages.length}`;
+  setRefWindowOpen(true);
+  saveRefGeometry();
+}
+
+// 画像を足す（いくつでも）。足し終えたら、最後に足した画像を表示する
 function loadRefImageFile(file) {
   if (!file || !file.type.startsWith('image/')) return;
   const reader = new FileReader();
   reader.onload = e => {
     const img = new Image();
     img.onload = () => {
-      refImg.src = img.src;
-      refImg.style.display = '';
-      refEmpty.style.display = 'none';
-      refBody.classList.add('has-image');
-      prepareRefSampling(img);
-      // 新しい画像を開いたら、今の幅のまま画像の縦横比に合う高さにして全体表示する
-      if (!refGeom) refGeom = loadRefGeometry();
-      refGeom.h = Math.round(refGeom.w * img.naturalHeight / img.naturalWidth) + REF_HEADER_H;
-      refView.fitted = true;
-      // タイトルにファイル名を出す（textContentなのでHTMLとして解釈されない）
-      refWindow.querySelector('.ref-title').textContent = file.name;
-      refWindow.title = file.name;
-      setRefWindowOpen(true);
-      saveRefGeometry();
+      refImages.push({ img, name: file.name });
+      showRefImage(refImages.length - 1);
     };
     img.src = e.target.result;
   };
   reader.readAsDataURL(file);
 }
+function loadRefImageFiles(files) {
+  [...(files || [])].filter(f => f.type.startsWith('image/')).forEach(loadRefImageFile);
+}
+function deleteRefImage() {
+  if (refIndex < 0) return;
+  refImages.splice(refIndex, 1);
+  // 消したあとは、同じ位置（＝次の画像）を出す。最後の画像を消したら1つ前
+  showRefImage(Math.min(refIndex, refImages.length - 1));
+}
+btnRefPrev.addEventListener('click', () => showRefImage(refIndex - 1));
+btnRefNext.addEventListener('click', () => showRefImage(refIndex + 1));
+btnRefDelete.addEventListener('click', deleteRefImage);
+// マウスが参考画像の上にあるときは、←→キーでも切り替える（移動ツールの矢印キーとぶつからないように）
+let refHovered = false;
+refWindow.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse') refHovered = true; });
+refWindow.addEventListener('pointerleave', () => { refHovered = false; });
+document.addEventListener('keydown', e => {
+  if (!refHovered || refImages.length < 2 || refWindow.style.display === 'none') return;
+  if (e.ctrlKey || e.metaKey || e.altKey || isTypingTarget(e.target)) return;
+  if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+  e.preventDefault();
+  e.stopImmediatePropagation(); // 移動ツールの矢印キーとして使わない
+  showRefImage(refIndex + (e.key === 'ArrowRight' ? 1 : -1));
+}, true);
 
 // ── 参考画像からのスポイト ──
 // スポイトツールを選んでいるときに参考画像をクリックすると、その位置の色を取る。
@@ -5892,7 +5950,7 @@ btnRefToggle.addEventListener('click', () => {
 document.getElementById('btn-ref-close').addEventListener('click', () => setRefWindowOpen(false));
 document.getElementById('btn-ref-change').addEventListener('click', () => refFileInput.click());
 refFileInput.addEventListener('change', e => {
-  loadRefImageFile(e.target.files[0]);
+  loadRefImageFiles(e.target.files);
   refFileInput.value = ''; // 同じ画像をもう一度選んでも読み込めるようにする
 });
 
@@ -5908,7 +5966,7 @@ refBody.addEventListener('dragleave', () => refBody.classList.remove('drag-over'
 refBody.addEventListener('drop', e => {
   e.preventDefault();
   refBody.classList.remove('drag-over');
-  loadRefImageFile(e.dataTransfer.files[0]);
+  loadRefImageFiles(e.dataTransfer.files);
 });
 
 // ホイール・トラックパッドのピンチで拡大縮小（カーソル位置を中心にする）。
