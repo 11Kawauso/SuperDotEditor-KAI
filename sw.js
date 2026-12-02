@@ -20,6 +20,7 @@ const APP_SHELL = [
   'ai-bridge.js',
   'layout.js',
   'local-gallery.js',
+  'preview.js',
   'tetris.js',
   'pwa.js',
   'manifest.webmanifest',

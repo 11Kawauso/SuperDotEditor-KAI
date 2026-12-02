@@ -1104,6 +1104,10 @@ body.tetris-stage .ruler-locks { display: none !important; }
   color: var(--text-muted);
   cursor: pointer;
 }
+/* プレビュー窓（中身はキャンバスに描く。preview.js） */
+.preview-body { background: var(--bg); }
+.preview-body canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.preview-mode-btn { display: inline-flex; min-width: 34px; }
 .ref-resize {
   position: absolute;
   right: 0;
@@ -1689,6 +1693,7 @@ body.art-preview .sheet,
 body.art-preview .sheet *,
 body.art-preview .statusbar,
 body.art-preview .ref-window,
+body.art-preview .preview-window,
 body.art-preview .color-history,
 body.art-preview .color-history *, /* 色の丸は個別にvisibilityを指定しているので、それごと隠す */
 body.art-preview .zoom-controls,
