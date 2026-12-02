@@ -2251,9 +2251,23 @@ function loadCustomColors() {
   return colors;
 }
 function saveCustomColors() {
-  try { localStorage.setItem(CUSTOM_COLORS_KEY, JSON.stringify(customColors)); } catch (err) { /* 記憶できなくても使うのに支障はない */ }
+  try {
+    localStorage.setItem(CUSTOM_COLORS_KEY, JSON.stringify(customColors));
+    localStorage.setItem(CUSTOM_NAMES_KEY, JSON.stringify(customNames));
+  } catch (err) { /* 記憶できなくても使うのに支障はない */ }
 }
 let customColors = loadCustomColors();
+// カスタムカラーの枠ごとの名前（無ければ空）。色と同じ並び
+const CUSTOM_NAMES_KEY = 'pixelart-custom-color-names';
+function loadCustomNames() {
+  const names = Array(CUSTOM_PALETTE_SIZE).fill('');
+  try {
+    const saved = JSON.parse(localStorage.getItem(CUSTOM_NAMES_KEY));
+    if (Array.isArray(saved)) saved.slice(0, CUSTOM_PALETTE_SIZE).forEach((n, i) => { if (typeof n === 'string') names[i] = n.slice(0, 24); });
+  } catch (err) { /* 読めなければ名前なし */ }
+  return names;
+}
+let customNames = loadCustomNames();
 let deleteMode = false;
 let pendingSlotIndex = -1;
 // 色選択モーダル・全削除確認モーダルは「カスタムカラー」と
@@ -2267,11 +2281,16 @@ function buildCustomPalette() {
     if (color) {
       const s = document.createElement('div');
       s.className = 'swatch' + (deleteMode ? ' delete-target' : '');
+      s.dataset.index = i;
       s.style.background = color;
-      s.title = `${color}（選んでいるときにもう一度押すと、この枠の色を変えられます）`;
+      const name = customNames[i];
+      s.title = `${name ? `${name}（${color}）` : color}　選んでいるときにもう一度押すと、色と名前を変えられます。ドラッグで並べ替え`;
+      if (!deleteMode) s.addEventListener('pointerdown', e => startCustomDrag(e, i));
       s.addEventListener('click', () => {
+        if (customDragJustEnded) return; // ドラッグで並べ替えたときは、選んだことにしない
         if (deleteMode) {
           customColors[i] = null;
+          customNames[i] = '';
           if (selectedCustomIndex === i) selectedCustomIndex = -1;
           buildCustomPalette();
         } else if (selectedCustomIndex === i && currentColor === color) {
@@ -2285,17 +2304,78 @@ function buildCustomPalette() {
     } else {
       const s = document.createElement('div');
       s.className = 'swatch-empty';
+      s.dataset.index = i;
       s.textContent = '＋';
       if (deleteMode) {
         s.style.opacity = '0.3';
         s.style.pointerEvents = 'none';
       }
-      s.addEventListener('click', () => openColorPicker('custom', i, currentColor));
+      s.addEventListener('click', () => { if (!customDragJustEnded) openColorPicker('custom', i, currentColor); });
       customPaletteGrid.appendChild(s);
     }
   });
   btnPaletteExport.disabled = !customColors.some(Boolean);
   saveCustomColors();
+}
+
+// ── カスタムカラーをドラッグで並べ替える ──
+// 色の枠を押したまま動かすと、別の枠の所で離したときにその枠と入れ替わる（空の枠ならそこへ移る）。
+// 名前も一緒に動く。少しだけ動いたときは、ふつうに押したこととして色を選ぶ
+let customDrag = null;          // { from, id, x, y, ghost, over }
+let customDragJustEnded = false; // ドラッグの直後に来るクリックを無視する
+function startCustomDrag(e, from) {
+  if (e.button !== 0 || deleteMode) return;
+  customDrag = { from, id: e.pointerId, x: e.clientX, y: e.clientY, ghost: null, over: null };
+  document.addEventListener('pointermove', moveCustomDrag);
+  document.addEventListener('pointerup', endCustomDrag);
+  document.addEventListener('pointercancel', endCustomDrag);
+}
+function customSlotAt(x, y) {
+  const el = document.elementFromPoint(x, y);
+  const slot = el && el.closest('#custom-palette > [data-index]');
+  return slot ? Number(slot.dataset.index) : null;
+}
+function moveCustomDrag(e) {
+  const d = customDrag;
+  if (!d || e.pointerId !== d.id) return;
+  if (!d.ghost) {
+    if (Math.hypot(e.clientX - d.x, e.clientY - d.y) < 6) return; // まだ「押しただけ」
+    d.ghost = document.createElement('div');
+    d.ghost.className = 'custom-drag-ghost';
+    d.ghost.style.background = customColors[d.from];
+    document.body.appendChild(d.ghost);
+    customPaletteGrid.children[d.from].classList.add('drag-source');
+  }
+  e.preventDefault();
+  d.ghost.style.transform = `translate(${e.clientX - 12}px, ${e.clientY - 12}px)`;
+  const over = customSlotAt(e.clientX, e.clientY);
+  if (over !== d.over) {
+    if (d.over !== null && customPaletteGrid.children[d.over]) customPaletteGrid.children[d.over].classList.remove('drag-over');
+    d.over = over;
+    if (over !== null && over !== d.from) customPaletteGrid.children[over].classList.add('drag-over');
+  }
+}
+function endCustomDrag(e) {
+  const d = customDrag;
+  if (!d || e.pointerId !== d.id) return;
+  document.removeEventListener('pointermove', moveCustomDrag);
+  document.removeEventListener('pointerup', endCustomDrag);
+  document.removeEventListener('pointercancel', endCustomDrag);
+  customDrag = null;
+  if (!d.ghost) return; // 動かさずに離した → ふつうのクリック
+  d.ghost.remove();
+  customDragJustEnded = true;
+  setTimeout(() => { customDragJustEnded = false; }, 0);
+  const to = e.type === 'pointerup' ? customSlotAt(e.clientX, e.clientY) : null;
+  if (to !== null && to !== d.from) {
+    [customColors[d.from], customColors[to]] = [customColors[to], customColors[d.from]];
+    [customNames[d.from], customNames[to]] = [customNames[to], customNames[d.from]];
+    // 選んでいた枠も一緒に動かす
+    if (selectedCustomIndex === d.from) selectedCustomIndex = to;
+    else if (selectedCustomIndex === to) selectedCustomIndex = d.from;
+  }
+  buildCustomPalette();
+  setColor(currentColor); // 選んでいる色の枠の印を付け直す
 }
 
 // ── 色選択モーダル（輪っか状のカラーピッカー） ──
@@ -2320,9 +2400,15 @@ const colorWheel = new ColorWheel(document.getElementById('color-wheel'), {
   onChange: hex => showPickedColor(hex, false),
 });
 
+const colorNameRow = document.getElementById('color-name-row');
+const colorNameInput = document.getElementById('color-name');
 function openColorPicker(target, index, initialHex) {
   pendingSlotTarget = target;
   pendingSlotIndex = index;
+  // カスタムカラーの枠なら、名前も付けられる
+  const naming = target === 'custom' && index >= 0;
+  colorNameRow.style.display = naming ? '' : 'none';
+  colorNameInput.value = naming ? (customNames[index] || '') : '';
   colorWheel.setHex(initialHex);
   colorOldEl.style.background = initialHex;
   showPickedColor(colorWheel.getHex(), false);
@@ -2513,6 +2599,7 @@ document.getElementById('btn-color-ok').addEventListener('click', () => {
       buildConvertPalette();
     } else {
       customColors[pendingSlotIndex] = hex;
+      customNames[pendingSlotIndex] = colorNameInput.value.trim().slice(0, 24);
       setColor(hex);
       selectedCustomIndex = pendingSlotIndex; // 色を変えた（足した）枠を選んでいる状態にする
       buildCustomPalette();
@@ -2543,6 +2630,7 @@ document.getElementById('btn-confirm-ok').addEventListener('click', () => {
     applyImportedPalette();
   } else {
     customColors.fill(null);
+    customNames.fill('');
     buildCustomPalette();
   }
   confirmModal.style.display = 'none';
@@ -2583,10 +2671,13 @@ function exportPalette(format) {
   const colors = customColors.filter(Boolean);
   if (!colors.length) return;
   if (format === 'gpl') {
-    const lines = colors.map(hex => {
-      const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
-      return `${String(r).padStart(3)} ${String(g).padStart(3)} ${String(b).padStart(3)}\t${hex.slice(1)}`;
-    });
+    // .gpl は色ごとに名前を書ける（名前が無い色は色のコード）
+    const lines = customColors.map((hex, i) => {
+      if (!hex) return null;
+      const [r, g, b] = [1, 3, 5].map(k => parseInt(hex.slice(k, k + 2), 16));
+      const name = (customNames[i] || '').replace(/[\t\r\n]/g, ' ') || hex.slice(1);
+      return `${String(r).padStart(3)} ${String(g).padStart(3)} ${String(b).padStart(3)}\t${name}`;
+    }).filter(Boolean);
     downloadText('palette.gpl', ['GIMP Palette', 'Name: SuperDotEditor-KAI', 'Columns: 8', '#', ...lines, ''].join('\n'));
   } else {
     downloadText('palette.hex', colors.map(hex => hex.slice(1)).join('\n') + '\n');
@@ -2598,7 +2689,7 @@ function exportPalette(format) {
 // 「16進6桁（#は任意）」「16進8桁（Paint.NETのAARRGGBB）」「R G B の3つの数」
 // のどれかに当てはまる行を色として読む。見出し行（GIMP Palette・JASC-PAL・
 // Name:・色数など）やコメント行（; や # で始まる行）はどれにも当てはまらないので自然に飛ばされる。
-function parsePaletteText(text) {
+function parsePaletteText(text, names = []) {
   const colors = [];
   const toHex = v => v.toString(16).padStart(2, '0');
   for (const raw of text.split(/\r?\n/)) {
@@ -2608,10 +2699,19 @@ function parsePaletteText(text) {
       colors.push('#' + m[1].toLowerCase());
     } else if ((m = line.match(/^([0-9a-f]{2})([0-9a-f]{6})$/i))) {
       colors.push('#' + m[2].toLowerCase());
-    } else if ((m = line.match(/^(\d{1,3})\s+(\d{1,3})\s+(\d{1,3})(\s|$)/))) {
+    } else if ((m = line.match(/^(\d{1,3})\s+(\d{1,3})\s+(\d{1,3})(?:\s+(.*))?$/))) {
       const rgb = [m[1], m[2], m[3]].map(Number);
-      if (rgb.every(v => v <= 255)) colors.push('#' + rgb.map(toHex).join(''));
+      if (rgb.every(v => v <= 255)) {
+        const hex = '#' + rgb.map(toHex).join('');
+        colors.push(hex);
+        // .gpl の名前（色のコードそのものや「Untitled」は名前として扱わない）
+        const name = (m[4] || '').trim();
+        names.push(name && !/^#?[0-9a-f]{6}$/i.test(name) && !/^untitled$/i.test(name) ? name.slice(0, 24) : '');
+      }
+    } else {
+      continue;
     }
+    if (names.length < colors.length) names.push('');
   }
   return colors;
 }
@@ -2645,20 +2745,27 @@ function parsePaletteImage(file) {
 async function importPaletteFile(file) {
   if (!file) return;
   let colors;
+  const names = []; // .gpl などで色に付いていた名前（colors と同じ並び）
   try {
     colors = file.type.startsWith('image/')
       ? await parsePaletteImage(file)
-      : parsePaletteText(await file.text());
+      : parsePaletteText(await file.text(), names);
   } catch (err) {
     showPaletteHint('ファイルを読み込めませんでした');
     return;
   }
-  const unique = [...new Set(colors)];
+  // 同じ色は1つにまとめる（名前は最初に出てきたものを使う）
+  const unique = [], uniqueNames = [];
+  colors.forEach((c, i) => {
+    if (unique.includes(c)) return;
+    unique.push(c);
+    uniqueNames.push(names[i] || '');
+  });
   if (!unique.length) {
     showPaletteHint('このファイルからは色が見つかりませんでした');
     return;
   }
-  pendingImport = { colors: unique.slice(0, CUSTOM_PALETTE_SIZE), total: unique.length };
+  pendingImport = { colors: unique.slice(0, CUSTOM_PALETTE_SIZE), names: uniqueNames.slice(0, CUSTOM_PALETTE_SIZE), total: unique.length };
   if (customColors.some(Boolean)) {
     // 今のカスタムカラーが消えてしまうので、先に確認する
     deleteAllTarget = 'import';
@@ -2672,9 +2779,10 @@ async function importPaletteFile(file) {
 
 function applyImportedPalette() {
   if (!pendingImport) return;
-  const { colors, total } = pendingImport;
+  const { colors, names, total } = pendingImport;
   pendingImport = null;
   customColors = Array.from({ length: CUSTOM_PALETTE_SIZE }, (_, i) => colors[i] || null);
+  customNames = Array.from({ length: CUSTOM_PALETTE_SIZE }, (_, i) => (colors[i] && names && names[i]) || '');
   deleteMode = false;
   btnDeleteMode.classList.remove('active');
   buildCustomPalette();

@@ -682,6 +682,11 @@
       <button id="btn-color-eyedropper" title="画面から色を拾う" style="display:none">💉</button>
     </div>
     <input type="hidden" id="custom-color-picker" value="#ff0000">
+    <!-- カスタムカラーの枠の名前（カスタムカラーを足す・変えるときだけ出す） -->
+    <div class="color-name-row" id="color-name-row" style="display:none">
+      <label for="color-name">名前</label>
+      <input type="text" id="color-name" class="color-name-input" maxlength="24" placeholder="なくてもよい（例：肌・影）" autocomplete="off">
+    </div>
     <div class="confirm-actions">
       <button id="btn-color-ok" class="primary">OK</button>
       <button id="btn-color-cancel">キャンセル</button>
