@@ -62,6 +62,7 @@
             <div class="menu-divider"></div>
             <button id="btn-download" class="menu-item">PNG保存</button>
             <button id="btn-download-transparent" class="menu-item">透過保存</button>
+            <button id="btn-download-psd" class="menu-item" title="レイヤーを分けたまま PSD で保存します（Live2D Cubism・Photoshop・CLIP STUDIO PAINT・Krita などで開けます）">PSD保存（レイヤー付き）</button>
             <button id="btn-download-gif" class="menu-item" title="全部のコマを、くり返し再生するGIFアニメとして保存します">GIF保存</button>
             <button id="btn-save-file" class="menu-item" title="レイヤーなども含めて自分のフォルダに保存し、あとで「作品ファイルを開く」で続きを編集できます">作品ファイルとして保存</button>
             <button id="btn-save-peporis" data-web-only class="menu-item" title="今の絵（選択範囲があればその中だけ）を、PEPORISのカスタムブロックとしてこのブラウザに保存します">PEPORISに保存</button>
@@ -813,7 +814,7 @@
   <div class="confirm-card png-export-card">
     <p id="png-export-title">PNG保存</p>
     <div class="png-scale-grid" id="png-scale-grid"></div>
-    <div class="layer-hint png-export-hint">ゲーム素材には ×1（1ドット＝1ピクセル）がおすすめです</div>
+    <div class="layer-hint png-export-hint" id="png-export-hint">ゲーム素材には ×1（1ドット＝1ピクセル）がおすすめです</div>
     <div class="confirm-actions">
       <button id="btn-png-export-ok" class="primary">保存</button>
       <button id="btn-png-export-cancel">キャンセル</button>
@@ -1052,6 +1053,7 @@
 </div>
 
 <script src="colorwheel.js"></script>
+<script src="psd.js"></script>
 <script src="script.js"></script>
 <script src="anim.js"></script>
 <script src="bones.js"></script>

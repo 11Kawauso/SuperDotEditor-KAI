@@ -21,6 +21,7 @@ const APP_SHELL = [
   'layout.js',
   'local-gallery.js',
   'preview.js',
+  'psd.js',
   'tetris.js',
   'pwa.js',
   'manifest.webmanifest',

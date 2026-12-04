@@ -4447,6 +4447,9 @@ const pngExportModal = document.getElementById('png-export-modal');
 const pngScaleGrid = document.getElementById('png-scale-grid');
 let pngExportTransparent = false;
 let pngExportScale = 1;
+// 同じ倍率の選び方で、レイヤー付きの PSD も保存する（psd.js）。PSD の倍率は PNG とは別に覚える
+let pngExportFormat = 'png'; // 'png' か 'psd'
+const PSD_SCALE_KEY = 'pixelart-psd-scale';
 
 // 合成後の絵を1ドット＝1ピクセルで描いたキャンバスを作る
 function compositeCanvas() {
@@ -4471,14 +4474,15 @@ function pngScaleAllowed(scale) {
   return w <= PNG_MAX_SIDE && h <= PNG_MAX_SIDE && w * h <= PNG_MAX_AREA;
 }
 
-// 前回選んだ倍率。初めてのときは、これまでの保存サイズ（約512px）に近い倍率にする
-function initialPngScale() {
+// 前回選んだ倍率。初めてのときは、PNG はこれまでの保存サイズ（約512px）、
+// PSD は Live2D などで動かしやすい大きさ（約1024px）に近い倍率にする
+function initialPngScale(key = PNG_SCALE_KEY, target = 512) {
   let saved = NaN;
-  try { saved = parseInt(localStorage.getItem(PNG_SCALE_KEY), 10); } catch (err) { /* 読めなければ既定値 */ }
+  try { saved = parseInt(localStorage.getItem(key), 10); } catch (err) { /* 読めなければ既定値 */ }
   const wanted = PNG_SCALES.includes(saved)
     ? saved
     : PNG_SCALES.reduce((best, s) =>
-        Math.abs(Math.max(cols, rows) * s - 512) < Math.abs(Math.max(cols, rows) * best - 512) ? s : best);
+        Math.abs(Math.max(cols, rows) * s - target) < Math.abs(Math.max(cols, rows) * best - target) ? s : best);
   // 今のキャンバスでは大きすぎる場合は、作れる中で一番近い倍率にする
   return [...PNG_SCALES].reverse().find(s => s <= wanted && pngScaleAllowed(s)) || 1;
 }
@@ -4503,19 +4507,57 @@ function buildPngScaleButtons() {
   });
 }
 
-function openPngExport(transparent) {
+const pngExportHint = document.getElementById('png-export-hint');
+function openPngExport(transparent, format = 'png') {
   closeFileMenu();
   if (!started) return;
   pngExportTransparent = transparent;
-  pngExportScale = initialPngScale();
-  document.getElementById('png-export-title').textContent = transparent ? 'PNG保存（背景を透明にする）' : 'PNG保存（背景は白）';
+  pngExportFormat = format;
+  if (format === 'psd') {
+    pngExportScale = initialPngScale(PSD_SCALE_KEY, 1024);
+    document.getElementById('png-export-title').textContent = 'PSD保存（レイヤー付き）';
+    pngExportHint.textContent = frames.length > 1
+      ? 'Live2D に使うなら ×8 以上がおすすめです。保存するのは今のコマのレイヤーです'
+      : 'Live2D に使うなら ×8 以上がおすすめです（小さいと動かしにくいため）';
+  } else {
+    pngExportScale = initialPngScale();
+    document.getElementById('png-export-title').textContent = transparent ? 'PNG保存（背景を透明にする）' : 'PNG保存（背景は白）';
+    pngExportHint.textContent = 'ゲーム素材には ×1（1ドット＝1ピクセル）がおすすめです';
+  }
   buildPngScaleButtons();
   pngExportModal.style.display = 'flex';
+}
+
+// 作ったファイルをダウンロードさせる
+function downloadBlob(blob, name) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.download = name;
+  a.href = url;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 0);
+}
+
+// レイヤー付きの PSD を保存する。レイヤーの名前・順番・表示/非表示・不透明度をそのまま入れ、
+// 1ドットを scale×scale ピクセルにぼかさず拡大する（psd.js）
+function exportPsd(scale) {
+  try { localStorage.setItem(PSD_SCALE_KEY, String(scale)); } catch (err) { /* 記憶できなくても保存はできる */ }
+  const ctx = document.createElement('canvas').getContext('2d');
+  const psdLayers = layers.map(l => ({
+    name: l.name,
+    visible: l.visible,
+    opacity: l.opacity,
+    pixels: new Uint32Array(layerImageData(ctx, l.cells).data.buffer),
+  }));
+  const data = window.psdWriter.makeLayeredPsd({ width: cols, height: rows, scale, layers: psdLayers });
+  downloadBlob(new Blob([data], { type: 'image/vnd.adobe.photoshop' }), `pixel-art_${cols * scale}x${rows * scale}.psd`);
+  markProjectSaved();
 }
 
 function exportPng() {
   pngExportModal.style.display = 'none';
   const scale = pngExportScale;
+  if (pngExportFormat === 'psd') { exportPsd(scale); return; }
   try { localStorage.setItem(PNG_SCALE_KEY, String(scale)); } catch (err) { /* 記憶できなくても保存はできる */ }
   const out = document.createElement('canvas');
   out.width = cols * scale;
@@ -4531,18 +4573,14 @@ function exportPng() {
   const name = `pixel-art${pngExportTransparent ? '-transparent' : ''}_${out.width}x${out.height}.png`;
   out.toBlob(blob => {
     if (!blob) return; // 作れなかった（メモリ不足など）
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.download = name;
-    a.href = url;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 0);
+    downloadBlob(blob, name);
     markProjectSaved();
   }, 'image/png');
 }
 
 document.getElementById('btn-download').addEventListener('click', () => openPngExport(false));
 document.getElementById('btn-download-transparent').addEventListener('click', () => openPngExport(true));
+document.getElementById('btn-download-psd').addEventListener('click', () => openPngExport(true, 'psd'));
 document.getElementById('btn-png-export-ok').addEventListener('click', exportPng);
 document.getElementById('btn-png-export-cancel').addEventListener('click', () => {
   pngExportModal.style.display = 'none';
