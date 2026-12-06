@@ -1490,6 +1490,8 @@ function cancelSingleTouchGesture() {
   shapeStart = null;
   rangeStart = null;
   rangePath = [];
+  hideSelSizeLabel();
+  updateSelSizeStatus();
   redrawOverlay();
 }
 
@@ -2935,6 +2937,8 @@ function updateSelectionButtons() {
   ctx.clearRect(0, 0, cOv.width, cOv.height);
   drawSelectionOverlay(ctx);
   updateHeaderStatus();
+  if (!rangeStart) hideSelSizeLabel(); // 選び終えたら、枠の横の大きさは消す（下の段には残す）
+  updateSelSizeStatus();
 }
 
 btnRangeRect.addEventListener('click', () => {
@@ -3063,6 +3067,49 @@ function drawRangePreview(c1, r1, c2, r2) {
   ctx.setLineDash([4, 4]);
   ctx.strokeRect(minC * px, minR * px, (maxC - minC + 1) * px, (maxR - minR + 1) * px);
   ctx.setLineDash([]);
+  showSelSizeLabel(minC, minR, maxC, maxR);
+}
+
+// ── 四角で選んでいる間、その大きさ（横×縦のマス数）を枠の右下に出す ──
+// キャンバスの拡大に関係なく読める大きさにするため、キャンバスには描かず画面の上に置く
+// （起動の途中から呼ばれても困らないよう、要素はその都度取り出す）
+function selSizeLabelEl() {
+  let el = document.getElementById('sel-size-label');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'sel-size-label';
+    el.className = 'sel-size-label';
+    el.style.display = 'none';
+    document.body.appendChild(el);
+  }
+  return el;
+}
+function showSelSizeLabel(minC, minR, maxC, maxR) {
+  const w = maxC - minC + 1, h = maxR - minR + 1;
+  if (w <= 0 || h <= 0) { hideSelSizeLabel(); return; }
+  const selSizeLabel = selSizeLabelEl();
+  selSizeLabel.textContent = `${w}×${h}`;
+  selSizeLabel.style.display = '';
+  document.getElementById('stat-sel').textContent = `${w}×${h}`;
+  document.getElementById('stat-sel-wrap').style.display = '';
+  // 枠の右下の角（画面の座標）。すぐ外側に置き、画面からはみ出すなら内側へ寄せる
+  const rect = cOv.getBoundingClientRect();
+  const cell = rect.width / cols;
+  const x = rect.left + (maxC + 1) * cell, y = rect.top + (maxR + 1) * cell;
+  const lw = selSizeLabel.offsetWidth, lh = selSizeLabel.offsetHeight;
+  selSizeLabel.style.left = Math.max(4, Math.min(window.innerWidth - lw - 4, x + 4)) + 'px';
+  selSizeLabel.style.top = Math.max(4, Math.min(window.innerHeight - lh - 4, y + 4)) + 'px';
+}
+function hideSelSizeLabel() {
+  const el = document.getElementById('sel-size-label');
+  if (el) el.style.display = 'none';
+}
+
+// 選択範囲があるあいだは、その大きさ（選んだ所を囲む四角の横×縦）を下の段にも出す
+function updateSelSizeStatus() {
+  const b = selectionMask ? selectionBounds(selectionMask) : null;
+  document.getElementById('stat-sel').textContent = b ? `${b.w}×${b.h}` : '—';
+  document.getElementById('stat-sel-wrap').style.display = b ? '' : 'none';
 }
 
 function clearSelection() {

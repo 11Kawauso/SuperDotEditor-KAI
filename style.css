@@ -1297,6 +1297,23 @@ body.tetris-playing .timeline { visibility: hidden; }
 .gif-bg-row { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 10px; }
 .gif-bg-row button.active { background: var(--accent); color: #fff; border-color: var(--accent); }
 
+/* 四角で選んでいる間に、枠の右下に出す大きさ（横×縦。script.js の showSelSizeLabel） */
+.sel-size-label {
+  position: fixed;
+  z-index: 50;
+  padding: 2px 7px;
+  border-radius: 10px;
+  background: rgba(30, 64, 175, 0.92);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 18px;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+}
+
 /* ステータスバー */
 .statusbar {
   height: 24px;
