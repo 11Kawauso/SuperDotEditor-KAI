@@ -1,7 +1,8 @@
 // ── プレビュー窓（今のキャンバスの絵を小さく見る） ─────────
 // 「表示 ▸ プレビュー」で出す、動かせる小窓。描いた絵（見えているレイヤーを重ねたもの）を、
 // グリッドや定規なしで表示する。描くたびにすぐ描き直す（アニメーションの再生中もそのコマが出る）。
-// 参考画像の窓と同じように、ホイール・ピンチで自由に拡大縮小でき、拡大中は絵をドラッグして見る場所を動かせる。
+// 参考画像の窓と同じように、ホイール（なめらかに動く）・ピンチで自由に拡大縮小でき、
+// 絵はドラッグでいつでも、窓の外へも自由に動かせる（窓は見出しをつかんで動かす）。
 // ダブルクリックで全体表示に戻る。見出しのボタンは「全体」→「×1」→「×2」→「×4」の切り替えで、
 // 自由に拡大したときは今の倍率（×2.5 など。1ドット＝画面の何ピクセルか）を表示し、押すと全体に戻る。
 // ×1 は1ドット＝画面の1ピクセルで、ゲームなどで実際に表示される大きさの確認に使う。
@@ -55,12 +56,13 @@
     const s = Math.min(cv.width / cols, cv.height / rows);
     return s >= 1 ? Math.floor(s) : s;
   }
-  // 小さくするのは全体か ×1 の小さいほうまで、大きくするのは全体の32倍か1ドット64ピクセルの大きいほうまで
+  // 小さくするのは全体か ×1 の小さいほうの 1/4 まで、大きくするのは全体の32倍か1ドット64ピクセルの大きいほうまで
   function zoomLimits() {
     const fit = fitScale();
-    return { min: Math.min(fit, dpr()), max: Math.max(fit * 32, 64 * dpr()) };
+    return { min: Math.min(fit, dpr()) / 4, max: Math.max(fit * 32, 64 * dpr()) };
   }
-  const roundScale = raw => (raw >= 1 ? Math.round(raw) : raw); // 1ドットが画面の何ピクセルかを整数にする
+  // なめらかに拡大縮小できるよう、倍率は整数に丸めない（全体・×1・×2・×4 は整数でくっきり）
+  const roundScale = raw => raw;
 
   function formatZoom(n) {
     return n >= 10 ? String(Math.round(n)) : String(Math.round(n * 10) / 10);
@@ -80,6 +82,7 @@
 
   // 全体 → ×1 → ×2 → ×4 → 全体。自由に拡大しているときは全体に戻す
   function setPreset(mode) {
+    stopZoomAnim();
     state.mode = mode;
     if (mode !== 'fit') zoomRaw = mode * dpr();
     centerNext = true;
@@ -98,30 +101,38 @@
   function setZoom(raw, cx, cy, base = view, tx = cx, ty = cy) {
     const { min, max } = zoomLimits();
     zoomRaw = Math.max(min, Math.min(max, raw));
-    const fit = fitScale();
-    if (Math.abs(zoomRaw - fit) <= fit * 0.03) { // 全体の大きさの近くなら全体表示にぴたっと合わせる
-      zoomRaw = fit;
-      state.mode = 'fit';
-    } else {
-      const s = roundScale(zoomRaw);
-      view = { s, ox: tx - (cx - base.ox) * (s / base.s), oy: ty - (cy - base.oy) * (s / base.s) };
-      state.mode = s / dpr();
-    }
+    const s = roundScale(zoomRaw);
+    view = { s, ox: tx - (cx - base.ox) * (s / base.s), oy: ty - (cy - base.oy) * (s / base.s) };
+    state.mode = s / dpr(); // 全体表示に戻すのは、ダブルクリックか見出しのボタンで
     save();
     render();
   }
 
-  // 絵を窓の外へ逃がさない。窓より大きい向きはすき間ができない範囲、小さい向きは窓の中に収まる範囲にする
-  function clampView() {
-    const clampAxis = (o, box, size) => {
-      const a = box - size;
-      return Math.max(Math.min(0, a), Math.min(Math.max(0, a), o));
-    };
-    view.ox = clampAxis(view.ox, cv.width, cols * view.s);
-    view.oy = clampAxis(view.oy, cv.height, rows * view.s);
+  // ── ホイールでの拡大縮小を、なめらかに ──
+  // ホイールを回すたびに目標の倍率を決め、毎フレーム少しずつ近づける（カーソルの下の点は動かさない）
+  let zoomAnim = null; // { target, cx, cy, raf }
+  function stopZoomAnim() {
+    if (zoomAnim) cancelAnimationFrame(zoomAnim.raf);
+    zoomAnim = null;
   }
-  // 絵が窓より大きくて、ドラッグで見る場所を動かせるか
-  const canPan = () => state.mode !== 'fit' && (cols * view.s > cv.width + 0.5 || rows * view.s > cv.height + 0.5);
+  function smoothZoom(factor, cx, cy) {
+    const { min, max } = zoomLimits();
+    const target = Math.max(min, Math.min(max, (zoomAnim ? zoomAnim.target : zoomRaw) * factor));
+    if (zoomAnim) { Object.assign(zoomAnim, { target, cx, cy }); return; }
+    zoomAnim = { target, cx, cy, raf: 0 };
+    const step = () => {
+      const a = zoomAnim;
+      if (!a) return;
+      const gap = Math.log(a.target / zoomRaw);
+      if (Math.abs(gap) < 0.003) { setZoom(a.target, a.cx, a.cy); zoomAnim = null; return; }
+      setZoom(zoomRaw * Math.exp(gap * 0.3), a.cx, a.cy); // 残りの3割ずつ近づける
+      a.raf = requestAnimationFrame(step);
+    };
+    zoomAnim.raf = requestAnimationFrame(step);
+  }
+
+  // 絵はドラッグでいつでも、窓の外へも自由に動かせる（見失ったら、ダブルクリックで全体表示に戻る）
+  const canPan = () => true;
 
   // ── 描く ──
   // キャンバス（canvas-main）にはもう重ねた絵が描いてあるので、それを写す
@@ -154,7 +165,6 @@
       const s = roundScale(zoomRaw);
       if (centerNext) view = { s, ox: (cv.width - cols * s) / 2, oy: (cv.height - rows * s) / 2 };
       else view.s = s;
-      clampView();
     }
     centerNext = false;
     const ctx = cv.getContext('2d');
@@ -195,7 +205,8 @@
     const unit = e.deltaMode === 1 ? 20 : 1;
     const factor = Math.exp(-e.deltaY * unit * (e.ctrlKey ? 0.01 : 0.002));
     const p = canvasPoint(e.clientX, e.clientY);
-    setZoom(zoomRaw * factor, p.x, p.y);
+    if (e.ctrlKey) { stopZoomAnim(); setZoom(zoomRaw * factor, p.x, p.y); } // ピンチはもともとなめらか
+    else smoothZoom(factor, p.x, p.y);
   }, { passive: false });
   body.addEventListener('dblclick', () => setPreset('fit'));
 
@@ -207,6 +218,11 @@
 
   function beginSingle(clientX, clientY, target) {
     const mode = target === grip ? 'resize' : (body.contains(target) && canPan() ? 'pan' : 'move');
+    if (mode === 'pan') {
+      stopZoomAnim();
+      // 全体表示のまま動かしたら、その大きさのまま自由に動かせる表示にする
+      if (state.mode === 'fit') { state.mode = view.s / dpr(); zoomRaw = view.s; }
+    }
     gesture = { mode, px: clientX, py: clientY, x: state.x, y: state.y, w: state.w, h: state.h, ox: view.ox, oy: view.oy };
   }
   function pinchCenter() {

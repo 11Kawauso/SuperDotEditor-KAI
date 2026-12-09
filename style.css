@@ -1449,6 +1449,13 @@ body.tetris-playing .timeline { visibility: hidden; }
   background: var(--bg);
   box-shadow: 0 0 0 1px var(--accent);
 }
+/* 描画中のレイヤーといっしょに動かすレイヤー（Ctrl・Shift＋クリック、長押しで選ぶ） */
+.layer-item.linked {
+  border-color: var(--accent);
+  border-style: dashed;
+  background: var(--bg);
+}
+.layer-item.linked .layer-name::before { content: '✓ '; color: var(--accent); font-weight: 700; }
 .layer-eye {
   width: 24px;
   height: 24px;

@@ -54,6 +54,8 @@ let rangeStart = null;
 let rangeSelectMode = 'rect'; // 'rect' = 四角で囲う, 'free' = 自分で指定
 let rangePath = [];
 let floating = null;        // 移動ツールで動かしている最中の選択範囲（詳細は「選択範囲の移動」参照）
+let linkedLayers = new Set(); // 描画中のレイヤーといっしょに動かすレイヤー（「いっしょに動かすレイヤー」参照）
+let layerLongPressAt = 0;     // レイヤーの一覧を長押しした時刻（直後のクリックで切り替えないように）
 let moveDrag = null;        // 移動ツールのドラッグ状態
 let clipboard = null;       // コピー／切り取りした内容
 let shapeType = 'circle'; // 'line', 'circle', 'rect', 'diamond', 'heart'
@@ -1860,6 +1862,7 @@ function updateLayerPanel() {
     const item = document.createElement('div');
     item.className = 'layer-item'
       + (i === activeLayerIndex ? ' active' : '')
+      + (i !== activeLayerIndex && linkedLayers.has(layer) ? ' linked' : '')
       + (layer.visible ? '' : ' hidden-layer');
 
     const eye = document.createElement('button');
@@ -1915,14 +1918,42 @@ function updateLayerPanel() {
     handle.addEventListener('pointerdown', e => startLayerDrag(e, i, item));
     item.appendChild(handle);
 
-    item.addEventListener('click', () => {
+    item.addEventListener('click', e => {
+      if (performance.now() - layerLongPressAt < 800) return; // 長押しで選んだ直後のクリックは使わない
+      // Ctrl（⌘）・Shift＋クリック：いっしょに動かすレイヤーとして選ぶ・外す
+      if (e.ctrlKey || e.metaKey || e.shiftKey) { toggleLinkedLayer(layer); return; }
       if (i === activeLayerIndex) return;
+      linkedLayers.clear(); // ふつうに切り替えたら、いっしょに動かすのは解除する
       activeLayerIndex = i;
       syncActiveCells();
       updateLayerPanel();
     });
+    // 長押し（指・Pencil・マウス）でも、いっしょに動かすレイヤーとして選べる
+    item.addEventListener('contextmenu', e => e.preventDefault()); // 長押しでメニューを出さない
+    item.addEventListener('pointerdown', e => {
+      if (e.button !== 0 || e.target.closest('button, .layer-drag-handle, input')) return;
+      const start = { x: e.clientX, y: e.clientY };
+      const timer = setTimeout(() => {
+        cancel();
+        layerLongPressAt = performance.now();
+        toggleLinkedLayer(layer);
+      }, 500);
+      const onMove = ev => { if (Math.hypot(ev.clientX - start.x, ev.clientY - start.y) > 8) cancel(); };
+      const cancel = () => {
+        clearTimeout(timer);
+        item.removeEventListener('pointermove', onMove);
+        item.removeEventListener('pointerup', cancel);
+        item.removeEventListener('pointercancel', cancel);
+        item.removeEventListener('pointerleave', cancel);
+      };
+      item.addEventListener('pointermove', onMove);
+      item.addEventListener('pointerup', cancel);
+      item.addEventListener('pointercancel', cancel);
+      item.addEventListener('pointerleave', cancel);
+    });
     layerListEl.appendChild(item);
   }
+  updateMoveTargetLabel();
   btnLayerDelete.disabled = layers.length <= 1;
   btnLayerUp.disabled = activeLayerIndex >= layers.length - 1;
   btnLayerDown.disabled = activeLayerIndex <= 0;
@@ -3190,12 +3221,45 @@ function extractPixels(src, mask, b) {
 
 let moveAllLayers = false; // 移動ツールの対象が全レイヤーか
 
+// ── いっしょに動かすレイヤー ──
+// レイヤーの一覧で Ctrl（Mac は ⌘）か Shift を押しながらクリック（iPad などは長押し）すると、
+// 描画中のレイヤーに加えて「いっしょに動かす」レイヤーとして選べる。移動ツールが「選んだレイヤー」のとき、
+// 選んだレイヤーをまとめて動かす。ふつうにクリックして別のレイヤーに切り替えると、選んだのは解除する。
+// レイヤーそのものを覚えるので、並び替えても付いてくる（元に戻すなどで作り直されたレイヤーは外れる）
+function pickedLayers() {
+  for (const l of linkedLayers) if (!layers.includes(l)) linkedLayers.delete(l); // 今のコマに無いレイヤーは外す
+  return layers.filter(l => l === layers[activeLayerIndex] || linkedLayers.has(l));
+}
+function toggleLinkedLayer(layer) {
+  if (layer === layers[activeLayerIndex]) return; // 描画中のレイヤーはいつも入っている
+  if (linkedLayers.has(layer)) linkedLayers.delete(layer);
+  else linkedLayers.add(layer);
+  updateLayerPanel();
+}
+function clearLinkedLayers() {
+  if (!linkedLayers.size) return;
+  linkedLayers.clear();
+  updateLayerPanel();
+}
+// 今の移動の対象（ロック中のレイヤーは動かさない）
+function moveTargets() {
+  return (moveAllLayers ? layers : pickedLayers()).filter(l => !l.locked);
+}
+// 「選んだレイヤー」ボタンに、何枚選んでいるかを出す
+function updateMoveTargetLabel() {
+  const btn = document.querySelector('.move-target-btn[data-all="0"]');
+  if (!btn) return;
+  const n = pickedLayers().length;
+  btn.textContent = n > 1 ? `選んだレイヤー（${n}）` : 'このレイヤー';
+  btn.title = n > 1
+    ? `一覧で選んだ ${n} 枚のレイヤーをまとめて動かします（Ctrl・Shift＋クリック、長押しで選ぶ）`
+    : '描画中のレイヤーだけを動かします（一覧で Ctrl・Shift＋クリックか長押しすると、ほかのレイヤーもいっしょに動かせます）';
+}
+
 function liftSelection() {
   const b = selectionBounds(selectionMask);
   if (!b) return false;
-  const targets = moveAllLayers
-    ? layers.filter(l => !l.locked) // ロック中のレイヤーは動かさない
-    : [layers[activeLayerIndex]];
+  const targets = moveTargets();
   if (!targets.length) return false;
   let pmask = null;
   const entries = targets.map(layer => {
@@ -3212,6 +3276,7 @@ function liftSelection() {
   floating = {
     entries,
     all: moveAllLayers,
+    targets, // 対象のレイヤーが変わったら、今の位置で確定して持ち上げ直す
     activeLayer: layers[activeLayerIndex],
     pmask: selectionMask ? pmask : null,
     x: b.x, y: b.y, w: b.w, h: b.h,
@@ -3283,9 +3348,12 @@ function activeFloatPixels() {
 
 // 移動を1回ぶん始める（ドラッグ開始・矢印キー）。動かせない場合はfalse。
 function beginMove() {
-  if (!moveAllLayers && activeLayerLocked()) return false;
-  // 対象（このレイヤー／全レイヤー）を切り替えた後は、今の位置で確定して持ち上げ直す
-  if (floating && floating.all !== moveAllLayers) floating = null;
+  const targets = moveTargets();
+  if (!targets.length) return false;
+  // 対象（選んだレイヤー／全レイヤー）が変わった後は、今の位置で確定して持ち上げ直す
+  const prev = floating && (floating.targets || []);
+  if (floating && (floating.all !== moveAllLayers || prev.length !== targets.length
+    || prev.some((l, i) => l !== targets[i]))) floating = null;
   if (!floating && !liftSelection()) return false;
   pushSnapshot(layersSnapshot(), true); // 1回の移動ごとにUndoできるようにする
   return true;
@@ -3383,7 +3451,7 @@ function pasteClipboard() {
   const layer = layers[activeLayerIndex];
   floating = {
     entries: [{ layer, base: layer.cells.map(r => [...r]), pixels }],
-    all: false, activeLayer: layer,
+    all: false, activeLayer: layer, targets: [layer],
     pmask, x, y, w, h, mask: null,
   };
   setMoveTarget(false); // 貼り付けたものは描画中のレイヤーだけで動かす
@@ -5847,9 +5915,8 @@ function layoutRefWindow() {
   refWindow.style.top = refGeom.y + 'px';
   refWindow.style.width = refGeom.w + 'px';
   refWindow.style.height = refGeom.h + 'px';
-  // 全体表示中はウィンドウに合わせて画像も伸び縮みさせ、拡大中は倍率を保つ
-  if (refView.fitted || refView.scale < refFitScale()) fitRefView();
-  else clampRefView();
+  // 全体表示中はウィンドウに合わせて画像も伸び縮みさせ、動かした後は倍率と位置を保つ
+  if (refView.fitted) fitRefView();
   applyRefView();
 }
 
@@ -5872,18 +5939,7 @@ function fitRefView() {
   };
 }
 
-// 画像を表示領域から外へ逃がさない。表示領域より大きい向きはすき間ができない範囲、
-// 小さい向きは領域内に収まる範囲に制限する（中央に固定すると、拡大の途中で
-// カーソルの下の点がずれてしまうため、範囲内なら位置はそのまま保つ）。
-function clampRefView() {
-  if (!refSampleCtx) return;
-  const clampAxis = (o, box, size) => {
-    const a = box - size; // 大きい向きなら負、小さい向きなら正
-    return Math.max(Math.min(0, a), Math.min(Math.max(0, a), o));
-  };
-  refView.ox = clampAxis(refView.ox, refBody.clientWidth, refSampleCtx.canvas.width * refView.scale);
-  refView.oy = clampAxis(refView.oy, refBody.clientHeight, refSampleCtx.canvas.height * refView.scale);
-}
+// 画像は窓の外へも自由に動かせる（見失ったら、ダブルクリックか倍率のボタンで全体表示に戻る）
 
 function applyRefView() {
   if (!refSampleCtx) return;
@@ -5893,25 +5949,50 @@ function applyRefView() {
   refImg.style.transform = `translate(${refView.ox}px, ${refView.oy}px)`;
   // 拡大表示のときはぼかさずにドットをくっきり見せる
   refImg.style.imageRendering = refView.scale > 1 ? 'pixelated' : 'auto';
-  refBody.classList.toggle('zoomed', !refView.fitted);
+  refBody.classList.add('zoomed'); // 画像はいつでもドラッグで動かせる（つかむ形のカーソル）
   btnRefFit.style.display = refView.fitted ? 'none' : '';
   btnRefFit.textContent = Math.round(refView.scale / refFitScale() * 100) + '%';
 }
 
 // 倍率を変える。(cx, cy)は表示領域内の基準点で、その下にある画像上の点が動かないようにする。
 // 基準点を別の位置(tx, ty)へ移したいとき（2本指で拡大しながら動かす）はそれも指定する。
-function setRefScale(newScale, cx, cy, base = refView, tx = cx, ty = cy) {
+// 小さくするのは全体表示の 1/5 まで、大きくするのは REF_MAX_ZOOM 倍まで
+function clampRefScale(s) {
   const fit = refFitScale();
-  const s = Math.max(fit, Math.min(fit * REF_MAX_ZOOM, newScale));
+  return Math.max(fit * 0.2, Math.min(fit * REF_MAX_ZOOM, s));
+}
+function setRefScale(newScale, cx, cy, base = refView, tx = cx, ty = cy) {
+  const s = clampRefScale(newScale);
   refView = {
     scale: s,
     ox: tx - (cx - base.ox) * (s / base.scale),
     oy: ty - (cy - base.oy) * (s / base.scale),
-    fitted: s <= fit * 1.001,
+    fitted: false, // 全体表示に戻すのは、ダブルクリックか倍率のボタンで
   };
-  if (refView.fitted) fitRefView();
-  else clampRefView();
   applyRefView();
+}
+
+// ── ホイールでの拡大縮小を、なめらかに ──
+// ホイールを回すたびに目標の倍率を決め、毎フレーム少しずつ近づける（カーソルの下の点は動かさない）
+let refZoomAnim = null; // { target, cx, cy, raf }
+function stopRefZoomAnim() {
+  if (refZoomAnim) cancelAnimationFrame(refZoomAnim.raf);
+  refZoomAnim = null;
+}
+function smoothRefZoom(factor, cx, cy) {
+  const from = refZoomAnim ? refZoomAnim.target : refView.scale;
+  const target = clampRefScale(from * factor);
+  if (refZoomAnim) { Object.assign(refZoomAnim, { target, cx, cy }); return; }
+  refZoomAnim = { target, cx, cy, raf: 0 };
+  const step = () => {
+    const a = refZoomAnim;
+    if (!a) return;
+    const gap = Math.log(a.target / refView.scale);
+    if (Math.abs(gap) < 0.003) { setRefScale(a.target, a.cx, a.cy); refZoomAnim = null; return; }
+    setRefScale(refView.scale * Math.exp(gap * 0.3), a.cx, a.cy); // 残りの3割ずつ近づける
+    a.raf = requestAnimationFrame(step);
+  };
+  refZoomAnim.raf = requestAnimationFrame(step);
 }
 
 function refBodyPoint(clientX, clientY) {
@@ -5958,6 +6039,7 @@ function showRefImage(i) {
     refWindow.title = '';
     return;
   }
+  const firstImage = refIndex < 0; // 画像が無かった窓に、初めて画像を出すところか
   refIndex = (i + refImages.length) % refImages.length; // 端まで行ったら反対の端へ回る
   const { img, name } = refImages[refIndex];
   refImg.src = img.src;
@@ -5966,7 +6048,9 @@ function showRefImage(i) {
   refBody.classList.add('has-image');
   prepareRefSampling(img);
   if (!refGeom) refGeom = loadRefGeometry();
-  refGeom.h = Math.round(refGeom.w * img.naturalHeight / img.naturalWidth) + REF_HEADER_H;
+  // 窓の大きさは、初めて画像を出すときだけ画像の縦横比に合わせる（切り替えるたびには変えない）
+  if (firstImage) refGeom.h = Math.round(refGeom.w * img.naturalHeight / img.naturalWidth) + REF_HEADER_H;
+  stopRefZoomAnim();
   refView.fitted = true;
   // タイトルにファイル名を出す（textContentなのでHTMLとして解釈されない）
   title.textContent = name;
@@ -6084,6 +6168,7 @@ refFileInput.addEventListener('change', e => {
 });
 
 function resetRefView() {
+  stopRefZoomAnim();
   fitRefView();
   applyRefView();
 }
@@ -6106,7 +6191,8 @@ refWindow.addEventListener('wheel', e => {
   const unit = e.deltaMode === 1 ? 20 : 1;
   const factor = Math.exp(-e.deltaY * unit * (e.ctrlKey ? 0.01 : 0.002));
   const p = refBodyPoint(e.clientX, e.clientY);
-  setRefScale(refView.scale * factor, p.x, p.y);
+  if (e.ctrlKey) { stopRefZoomAnim(); setRefScale(refView.scale * factor, p.x, p.y); } // ピンチはもともとなめらか
+  else smoothRefZoom(factor, p.x, p.y);
 }, { passive: false });
 
 // ── ウィンドウ上のドラッグ操作 ──
@@ -6117,7 +6203,9 @@ const refPointers = new Map(); // pointerId → {x, y}
 let refGesture = null;
 
 function beginRefSingle(clientX, clientY, target) {
-  const pan = refBody.contains(target) && refSampleCtx && !refView.fitted;
+  // 画像の上をドラッグしたら、いつでも画像を動かす（窓は見出しをつかんで動かす）
+  const pan = refBody.contains(target) && refSampleCtx;
+  if (pan) stopRefZoomAnim();
   refGesture = {
     mode: pan ? 'pan' : 'move',
     px: clientX, py: clientY,
@@ -6173,7 +6261,7 @@ refWindow.addEventListener('pointermove', e => {
   if (g.mode === 'pan') {
     refView.ox = g.ox + dx;
     refView.oy = g.oy + dy;
-    clampRefView();
+    refView.fitted = false; // 動かしたら、窓の大きさを変えても位置と倍率を保つ
     applyRefView();
   } else if (g.mode === 'move') {
     refGeom.x = g.x + dx;
