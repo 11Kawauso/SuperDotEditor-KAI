@@ -814,6 +814,10 @@
 <div class="confirm-modal" id="png-export-modal" style="display:none">
   <div class="confirm-card png-export-card">
     <p id="png-export-title">PNG保存</p>
+    <!-- 範囲を選んでいるときだけ出す（script.js の openPngExport） -->
+    <label class="png-export-sel" id="png-export-sel-row" style="display:none">
+      <input type="checkbox" id="png-export-sel"> <span id="png-export-sel-text">選択範囲だけ保存する</span>
+    </label>
     <div class="png-scale-grid" id="png-scale-grid"></div>
     <div class="layer-hint png-export-hint" id="png-export-hint">ゲーム素材には ×1（1ドット＝1ピクセル）がおすすめです</div>
     <div class="confirm-actions">

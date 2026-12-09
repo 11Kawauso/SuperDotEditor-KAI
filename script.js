@@ -4498,15 +4498,32 @@ let pngExportScale = 1;
 let pngExportFormat = 'png'; // 'png' か 'psd'
 const PSD_SCALE_KEY = 'pixelart-psd-scale';
 
-// 合成後の絵を1ドット＝1ピクセルで描いたキャンバスを作る
-function compositeCanvas() {
+// ── 選択範囲だけを保存する ──
+// 範囲を選んでいるときは、保存の画面に「選択範囲だけ」が出る（最初はオン）。
+// 選んだ所を囲む四角の大きさで書き出し、四角でない選択では、選んでいない所を透明（背景が白なら白）にする
+const pngExportSelRow = document.getElementById('png-export-sel-row');
+const pngExportSel = document.getElementById('png-export-sel');
+const pngExportSelText = document.getElementById('png-export-sel-text');
+// 書き出す範囲 { x, y, w, h, mask }（マスの単位）。mask は選択範囲（全体なら null）
+function exportArea() {
+  if (selectionMask && pngExportSel.checked) {
+    const b = selectionBounds(selectionMask);
+    if (b) return { ...b, mask: selectionMask };
+  }
+  return { x: 0, y: 0, w: cols, h: rows, mask: null };
+}
+const inExportArea = (area, r, c) => !area.mask || area.mask[area.y + r][area.x + c];
+
+// 合成後の絵を1ドット＝1ピクセルで描いたキャンバスを作る（area を渡すとその範囲だけ）
+function compositeCanvas(area = { x: 0, y: 0, w: cols, h: rows, mask: null }) {
   const cv = document.createElement('canvas');
-  cv.width = cols;
-  cv.height = rows;
+  cv.width = area.w;
+  cv.height = area.h;
   const ctx = cv.getContext('2d');
-  for (let r = 0; r < rows; r++) {
-    for (let c = 0; c < cols; c++) {
-      const color = compositeAt(r, c);
+  for (let r = 0; r < area.h; r++) {
+    for (let c = 0; c < area.w; c++) {
+      if (!inExportArea(area, r, c)) continue;
+      const color = compositeAt(area.y + r, area.x + c);
       if (color) {
         ctx.fillStyle = color;
         ctx.fillRect(c, r, 1, 1);
@@ -4517,7 +4534,8 @@ function compositeCanvas() {
 }
 
 function pngScaleAllowed(scale) {
-  const w = cols * scale, h = rows * scale;
+  const a = exportArea();
+  const w = a.w * scale, h = a.h * scale;
   return w <= PNG_MAX_SIDE && h <= PNG_MAX_SIDE && w * h <= PNG_MAX_AREA;
 }
 
@@ -4526,16 +4544,22 @@ function pngScaleAllowed(scale) {
 function initialPngScale(key = PNG_SCALE_KEY, target = 512) {
   let saved = NaN;
   try { saved = parseInt(localStorage.getItem(key), 10); } catch (err) { /* 読めなければ既定値 */ }
+  const a = exportArea();
+  const side = Math.max(a.w, a.h);
   const wanted = PNG_SCALES.includes(saved)
     ? saved
-    : PNG_SCALES.reduce((best, s) =>
-        Math.abs(Math.max(cols, rows) * s - target) < Math.abs(Math.max(cols, rows) * best - target) ? s : best);
+    : PNG_SCALES.reduce((best, s) => Math.abs(side * s - target) < Math.abs(side * best - target) ? s : best);
   // 今のキャンバスでは大きすぎる場合は、作れる中で一番近い倍率にする
   return [...PNG_SCALES].reverse().find(s => s <= wanted && pngScaleAllowed(s)) || 1;
 }
 
 function buildPngScaleButtons() {
   pngScaleGrid.innerHTML = '';
+  const area = exportArea();
+  // 今の倍率が、選んだ範囲を変えたことで作れない大きさになったら、作れる中で一番大きい倍率にする
+  if (!pngScaleAllowed(pngExportScale)) {
+    pngExportScale = [...PNG_SCALES].reverse().find(s => s <= pngExportScale && pngScaleAllowed(s)) || 1;
+  }
   PNG_SCALES.forEach(scale => {
     const b = document.createElement('button');
     const allowed = pngScaleAllowed(scale);
@@ -4544,7 +4568,7 @@ function buildPngScaleButtons() {
     b.title = allowed ? '' : 'この端末では作れない大きさのため選べません';
     b.textContent = `×${scale}`;
     const size = document.createElement('span');
-    size.textContent = `${cols * scale}×${rows * scale}px`;
+    size.textContent = `${area.w * scale}×${area.h * scale}px`;
     b.appendChild(size);
     b.addEventListener('click', () => {
       pngExportScale = scale;
@@ -4560,6 +4584,11 @@ function openPngExport(transparent, format = 'png') {
   if (!started) return;
   pngExportTransparent = transparent;
   pngExportFormat = format;
+  // 範囲を選んでいるときだけ「選択範囲だけ」を出す（開くたびにオンに戻す）
+  const selB = selectionMask ? selectionBounds(selectionMask) : null;
+  pngExportSelRow.style.display = selB ? '' : 'none';
+  pngExportSel.checked = !!selB;
+  if (selB) pngExportSelText.textContent = `選択範囲だけ保存する（${selB.w}×${selB.h}）`;
   if (format === 'psd') {
     pngExportScale = initialPngScale(PSD_SCALE_KEY, 1024);
     document.getElementById('png-export-title').textContent = 'PSD保存（レイヤー付き）';
@@ -4590,14 +4619,27 @@ function downloadBlob(blob, name) {
 function exportPsd(scale) {
   try { localStorage.setItem(PSD_SCALE_KEY, String(scale)); } catch (err) { /* 記憶できなくても保存はできる */ }
   const ctx = document.createElement('canvas').getContext('2d');
+  const area = exportArea();
+  // 各レイヤーから、書き出す範囲だけを切り出す（選んでいない所は透明）
+  const crop = full => {
+    if (area.w === cols && area.h === rows && !area.mask) return full;
+    const out = new Uint32Array(area.w * area.h);
+    for (let r = 0; r < area.h; r++) {
+      for (let c = 0; c < area.w; c++) {
+        if (inExportArea(area, r, c)) out[r * area.w + c] = full[(area.y + r) * cols + area.x + c];
+      }
+    }
+    return out;
+  };
   const psdLayers = layers.map(l => ({
     name: l.name,
     visible: l.visible,
     opacity: l.opacity,
-    pixels: new Uint32Array(layerImageData(ctx, l.cells).data.buffer),
+    pixels: crop(new Uint32Array(layerImageData(ctx, l.cells).data.buffer)),
   }));
-  const data = window.psdWriter.makeLayeredPsd({ width: cols, height: rows, scale, layers: psdLayers });
-  downloadBlob(new Blob([data], { type: 'image/vnd.adobe.photoshop' }), `pixel-art_${cols * scale}x${rows * scale}.psd`);
+  const data = window.psdWriter.makeLayeredPsd({ width: area.w, height: area.h, scale, layers: psdLayers });
+  const sel = area.mask ? '-selection' : '';
+  downloadBlob(new Blob([data], { type: 'image/vnd.adobe.photoshop' }), `pixel-art${sel}_${area.w * scale}x${area.h * scale}.psd`);
   markProjectSaved();
 }
 
@@ -4606,9 +4648,10 @@ function exportPng() {
   const scale = pngExportScale;
   if (pngExportFormat === 'psd') { exportPsd(scale); return; }
   try { localStorage.setItem(PNG_SCALE_KEY, String(scale)); } catch (err) { /* 記憶できなくても保存はできる */ }
+  const area = exportArea();
   const out = document.createElement('canvas');
-  out.width = cols * scale;
-  out.height = rows * scale;
+  out.width = area.w * scale;
+  out.height = area.h * scale;
   const ctx = out.getContext('2d');
   if (!pngExportTransparent) {
     ctx.fillStyle = '#ffffff';
@@ -4616,8 +4659,8 @@ function exportPng() {
   }
   // 等倍の絵を、ぼかさずに（ドットのまま）拡大して描き写す
   ctx.imageSmoothingEnabled = false;
-  ctx.drawImage(compositeCanvas(), 0, 0, out.width, out.height);
-  const name = `pixel-art${pngExportTransparent ? '-transparent' : ''}_${out.width}x${out.height}.png`;
+  ctx.drawImage(compositeCanvas(area), 0, 0, out.width, out.height);
+  const name = `pixel-art${area.mask ? '-selection' : ''}${pngExportTransparent ? '-transparent' : ''}_${out.width}x${out.height}.png`;
   out.toBlob(blob => {
     if (!blob) return; // 作れなかった（メモリ不足など）
     downloadBlob(blob, name);
@@ -4629,6 +4672,7 @@ document.getElementById('btn-download').addEventListener('click', () => openPngE
 document.getElementById('btn-download-transparent').addEventListener('click', () => openPngExport(true));
 document.getElementById('btn-download-psd').addEventListener('click', () => openPngExport(true, 'psd'));
 document.getElementById('btn-png-export-ok').addEventListener('click', exportPng);
+pngExportSel.addEventListener('change', buildPngScaleButtons); // 範囲が変わると、倍率ごとの大きさも変わる
 document.getElementById('btn-png-export-cancel').addEventListener('click', () => {
   pngExportModal.style.display = 'none';
 });
