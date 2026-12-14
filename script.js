@@ -39,6 +39,7 @@ let lastPaintPoint = null;
 let symH = false; // 左右対称（縦の軸で左右を写す）
 let symV = false; // 上下対称（横の軸で上下を写す）
 let shiftHeld = false;
+let shiftBend = 0; // Shift＋クリックの線の曲がり具合（線の長さに対する、真ん中のふくらみの割合。＋−で向き）
 let altHeld = false;
 let started = false;
 // 市松模様（透明の目印）の四角1つが何マス分か。このブラウザに覚えておく
@@ -440,8 +441,8 @@ function drawOverlayCell(col, row) {
   if (col < 0 || col >= cols || row < 0 || row >= rows) return;
   if (altPickActive()) return; // Alt で一時的にスポイトにしている間は、拡大鏡だけを出す
   if (shiftLineActive()) {
-    // Shift を押している間は、前に描いたマスからここまでの直線を予告する
-    drawLinePreview(lastPaintPoint.col, lastPaintPoint.row, col, row, false);
+    // Shift を押している間は、前に描いたマスからここまでの線を予告する（ホイールで曲げた分も）
+    drawLinePreview(lastPaintPoint.col, lastPaintPoint.row, col, row, false, shiftBend);
     return;
   }
   const b = brushRect(col, row);
@@ -536,8 +537,52 @@ function interpolateCells(c0, r0, c1, r1) {
   return points;
 }
 
-function applyToolLine(fromCol, fromRow, toCol, toRow) {
-  const points = interpolateCells(fromCol, fromRow, toCol, toRow);
+// (c0,r0) から (c1,r1) までの線のマス。bend が 0 でなければ、真ん中が線の長さ×bend だけふくらんだ曲線にする
+function bentLineCells(c0, r0, c1, r1, bend) {
+  const dx = c1 - c0, dy = r1 - r0;
+  const len = Math.hypot(dx, dy);
+  if (!bend || len < 2) return interpolateCells(c0, r0, c1, r1);
+  // 2次ベジェ曲線：制御点を真ん中から垂直にずらす（ふくらみの2倍ずらすと、曲線の真ん中がちょうどふくらみの分だけ出る）
+  const off = 2 * bend * len;
+  const qx = (c0 + c1) / 2 - dy / len * off, qy = (r0 + r1) / 2 + dx / len * off;
+  const half = Math.ceil((len + Math.abs(off)) * 2);
+  // 始点側の半分と終点側の半分を、それぞれの端から同じ丸め方で作る（左右で形がそろうように）
+  const roundAway = v => Math.sign(v) * Math.round(Math.abs(v));
+  const halfCells = (ac, ar, fromEnd) => {
+    const list = [{col: ac, row: ar}];
+    for (let i = 1; i < half; i++) { // 真ん中の手前まで（真ん中は両側をつないで埋める）
+      const t = fromEnd ? 1 - i / half / 2 : i / half / 2, u = 1 - t;
+      const col = ac + roundAway(u * u * c0 + 2 * u * t * qx + t * t * c1 - ac);
+      const row = ar + roundAway(u * u * r0 + 2 * u * t * qy + t * t * r1 - ar);
+      const last = list[list.length - 1];
+      if (col === last.col && row === last.row) continue;
+      for (const p of interpolateCells(last.col, last.row, col, row).slice(1)) list.push(p);
+    }
+    return list;
+  };
+  // 角でL字に重なるマス（斜めにつながる2マスの間の余分な1マス）を抜いて、ドット絵らしい1マス幅の線にする。
+  // 端から順に抜くので、始点側と終点側はそれぞれの端から抜く（左右で形がそろうように）
+  const dropCorners = list => {
+    const out = [];
+    for (let i = 0; i < list.length; i++) {
+      const a = out[out.length - 1], b = list[i], c = list[i + 1];
+      if (a && c && Math.abs(a.col - c.col) === 1 && Math.abs(a.row - c.row) === 1
+        && (b.col === a.col || b.row === a.row) && (b.col === c.col || b.row === c.row)) continue;
+      out.push(b);
+    }
+    return out;
+  };
+  const head = dropCorners(halfCells(c0, r0, false)), tail = dropCorners(halfCells(c1, r1, true)).reverse();
+  const pts = head.slice();
+  for (const p of interpolateCells(head[head.length - 1].col, head[head.length - 1].row, tail[0].col, tail[0].row).concat(tail)) {
+    const last = pts[pts.length - 1];
+    if (last.col !== p.col || last.row !== p.row) pts.push(p);
+  }
+  return dropCorners(pts);
+}
+
+function applyToolLine(fromCol, fromRow, toCol, toRow, bend = 0) {
+  const points = bentLineCells(fromCol, fromRow, toCol, toRow, bend);
   for (const {col, row} of points) {
     applyToolSingle(col, row);
   }
@@ -821,12 +866,12 @@ function applyLineToCells(c1, r1, c2, r2) {
   }
 }
 
-function drawLinePreview(c1, r1, c2, r2, clear = true) {
+function drawLinePreview(c1, r1, c2, r2, clear = true, bend = 0) {
   const px = cellPx();
   const ctx = cOv.getContext('2d');
   if (clear) ctx.clearRect(0, 0, cOv.width, cOv.height);
   ctx.fillStyle = 'rgba(59,130,246,0.6)';
-  for (const {col, row} of interpolateCells(c1, r1, c2, r2)) {
+  for (const {col, row} of bentLineCells(c1, r1, c2, r2, bend)) {
     const b = brushRect(col, row);
     for (const [rc1, rr1, rc2, rr2] of symRects(b.c1, b.r1, b.c2, b.r2)) {
       const x1 = Math.max(0, rc1) * px;
@@ -970,7 +1015,7 @@ cOv.addEventListener('mousedown', e => {
   lastCell = {col, row};
   if (lineFrom) {
     // Shift＋クリック：前に描いたマスからここまでを直線で結ぶ
-    applyToolLine(lineFrom.col, lineFrom.row, col, row);
+    applyToolLine(lineFrom.col, lineFrom.row, col, row, shiftBend);
   } else {
     applyToolSingle(col, row);
   }
@@ -1011,6 +1056,7 @@ function refreshModifierPreview() {
 function setModifierKeys(e) {
   const shift = !!e.shiftKey, alt = !!e.altKey;
   if (shift === shiftHeld && alt === altHeld) return;
+  if (!shift) shiftBend = 0; // Shift を離したら、線の曲がりはまっすぐに戻す
   shiftHeld = shift; altHeld = alt;
   refreshModifierPreview();
 }
@@ -1030,6 +1076,7 @@ cOv.addEventListener('mousemove', e => {
   // （出すとタップした所に枠が残り、その後 Pencil を動かしても付いてこない）
   if (isEmulatedMouse()) return;
   lastCanvasMouse = { clientX: e.clientX, clientY: e.clientY };
+  if (!e.shiftKey) shiftBend = 0;
   shiftHeld = e.shiftKey; altHeld = e.altKey; // ほかのウィンドウで押した・離したキーにも合わせる
   const {col, row} = getCell(e);
   if (selectionMode === 'range' && rangeStart) {
@@ -4780,7 +4827,31 @@ document.addEventListener('keydown', e => {
 // マウスホイールズーム（カーソル位置を中心に拡縮する）
 // パソコンのタッチパッドのピンチもCtrl付きのホイールとして届くので、ここで扱う。
 // 定規の上でも効くよう、定規を含むキャンバス全体（canvas-stage）で受け取る。
+// Shift＋クリックの直線を予告している間は、ホイールで線を曲げる（Shift＋ホイールの横スクロールの代わりに）
+let bendWheelAcc = 0;
+const BEND_STEP = 0.05, BEND_MAX = 1;
+function bendShiftLine(e) {
+  // Shift を押すと、ブラウザによってはホイールが横向き（deltaX）で届く
+  const raw = e.deltaY || e.deltaX;
+  const delta = raw * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 100 : 1);
+  let notches;
+  if (Math.abs(delta) >= 50) { notches = Math.sign(delta); bendWheelAcc = 0; } // マウスのホイールは1目盛りずつ
+  else { // タッチパッドの細かい動きはためてから
+    bendWheelAcc += delta;
+    notches = Math.trunc(bendWheelAcc / 50);
+    bendWheelAcc -= notches * 50;
+  }
+  if (!notches) return;
+  const next = Math.round((shiftBend + notches * BEND_STEP) * 100) / 100;
+  shiftBend = Math.max(-BEND_MAX, Math.min(BEND_MAX, next));
+  refreshModifierPreview();
+}
 document.getElementById('canvas-stage').addEventListener('wheel', e => {
+  if (!e.ctrlKey && !e.metaKey && e.shiftKey && e.target === cOv && shiftLineActive(e)) {
+    e.preventDefault();
+    bendShiftLine(e);
+    return;
+  }
   if (!e.ctrlKey && !e.metaKey) {
     // 定規はスクロールしない要素なので、上での2本指スクロールやホイールをキャンバスに回す
     if (e.target.closest('.ruler, .ruler-corner')) {
