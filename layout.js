@@ -384,6 +384,58 @@
     apply();
   });
 
+  // ── 右のパネルの欄の高さ（カラー・カスタムカラーの下の境目をドラッグ） ──
+  // 広げた分はレイヤーの欄が縮む。ダブルクリックで中身に合わせた高さに戻す。高さはこのブラウザに覚えておく
+  const DOCK_HEIGHTS_KEY = 'pixelart-dock-heights';
+  const LAYERS_MIN_H = 200; // style.css の .dock > .dock-layers の min-height と揃える
+  let dockHeights = {};
+  try { dockHeights = JSON.parse(load(DOCK_HEIGHTS_KEY)) || {}; } catch (err) { dockHeights = {}; }
+  const dockSection = key => document.querySelector(`.dock > [data-fold="${key}"]`);
+  function applyDockHeight(key) {
+    const h = dockHeights[key];
+    dockSection(key).style.flexBasis = Number.isFinite(h) ? h + 'px' : '';
+  }
+  document.querySelectorAll('.dock-splitter').forEach(splitter => {
+    const key = splitter.dataset.for;
+    const section = dockSection(key);
+    applyDockHeight(key);
+    splitter.addEventListener('pointerdown', e => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      try { splitter.setPointerCapture(e.pointerId); } catch (err) { /* つかめなくても、境目の上で動かせば変わる */ }
+      splitter.classList.add('dragging');
+      const layersEl = $('panel-tab-layers');
+      const startH = section.getBoundingClientRect().height;
+      // レイヤーの欄を最小の高さまで縮めた分だけ広げられる（たたんでいるときは、パネルの下の空きまで）
+      const dockEl = $('color-dock');
+      const spare = layersEl.classList.contains('folded')
+        ? dockEl.clientHeight - [...dockEl.children].reduce((sum, el) => sum + el.getBoundingClientRect().height, 0)
+        : layersEl.getBoundingClientRect().height - LAYERS_MIN_H;
+      const maxH = startH + Math.max(0, spare);
+      const startY = e.clientY;
+      const onMove = ev => {
+        dockHeights[key] = Math.round(Math.max(64, Math.min(maxH, startH + ev.clientY - startY)));
+        applyDockHeight(key);
+      };
+      const onUp = () => {
+        splitter.removeEventListener('pointermove', onMove);
+        splitter.removeEventListener('pointerup', onUp);
+        splitter.removeEventListener('pointercancel', onUp);
+        splitter.classList.remove('dragging');
+        save(DOCK_HEIGHTS_KEY, JSON.stringify(dockHeights));
+        updateLayerThumbnails();
+      };
+      splitter.addEventListener('pointermove', onMove);
+      splitter.addEventListener('pointerup', onUp);
+      splitter.addEventListener('pointercancel', onUp);
+    });
+    splitter.addEventListener('dblclick', () => {
+      delete dockHeights[key];
+      applyDockHeight(key);
+      save(DOCK_HEIGHTS_KEY, JSON.stringify(dockHeights));
+    });
+  });
+
   // ── 今の道具の設定が入りきらないとき、マウスのホイールで横に送れるようにする ──
   const optbar = $('optbar');
   optbar.addEventListener('wheel', e => {

@@ -2284,9 +2284,14 @@ function loadCustomColors() {
   return colors;
 }
 function saveCustomColors() {
+  // 今のカテゴリの色を入れ替えたとき（読み込みなど）も、カテゴリ側に戻しておく
+  customCats[customCatIndex].colors = customColors;
+  customCats[customCatIndex].names = customNames;
   try {
+    // 前からの記憶場所には、今のカテゴリの色を入れておく（AI連携など、今のカテゴリだけを見るところ向け）
     localStorage.setItem(CUSTOM_COLORS_KEY, JSON.stringify(customColors));
     localStorage.setItem(CUSTOM_NAMES_KEY, JSON.stringify(customNames));
+    localStorage.setItem(CUSTOM_CATS_KEY, JSON.stringify({ cats: customCats, index: customCatIndex }));
   } catch (err) { /* 記憶できなくても使うのに支障はない */ }
 }
 let customColors = loadCustomColors();
@@ -2301,6 +2306,40 @@ function loadCustomNames() {
   return names;
 }
 let customNames = loadCustomNames();
+
+// ── カスタムカラーのカテゴリ ──
+// 色をカテゴリ（肌・髪など）ごとに分けておける。カテゴリごとに48色の枠を持ち、
+// customColors・customNames は今選んでいるカテゴリの枠をそのまま指す（ほかの所はカテゴリを気にしなくてよい）
+const CUSTOM_CATS_KEY = 'pixelart-custom-color-cats';
+const CUSTOM_CAT_MAX = 30;
+const CUSTOM_CAT_NAME_MAX = 16;
+const emptyCustomCat = name => ({
+  name,
+  colors: Array(CUSTOM_PALETTE_SIZE).fill(null),
+  names: Array(CUSTOM_PALETTE_SIZE).fill(''),
+});
+// カテゴリが無かったころの色は「カテゴリ1」に入れる
+let customCats = [{ name: 'カテゴリ1', colors: customColors, names: customNames }];
+let customCatIndex = 0;
+try {
+  const saved = JSON.parse(localStorage.getItem(CUSTOM_CATS_KEY));
+  if (saved && Array.isArray(saved.cats) && saved.cats.length) {
+    customCats = saved.cats.slice(0, CUSTOM_CAT_MAX).map((c, k) => {
+      const cat = emptyCustomCat(typeof c.name === 'string' && c.name.trim() ? c.name.trim().slice(0, CUSTOM_CAT_NAME_MAX) : `カテゴリ${k + 1}`);
+      (Array.isArray(c.colors) ? c.colors : []).slice(0, CUSTOM_PALETTE_SIZE).forEach((hex, i) => {
+        if (typeof hex === 'string' && /^#[0-9a-f]{6}$/i.test(hex)) {
+          cat.colors[i] = hex.toLowerCase();
+          cat.names[i] = Array.isArray(c.names) && typeof c.names[i] === 'string' ? c.names[i].slice(0, 24) : '';
+        }
+      });
+      return cat;
+    });
+    customCatIndex = Math.max(0, Math.min(customCats.length - 1, Number(saved.index) || 0));
+    customColors = customCats[customCatIndex].colors;
+    customNames = customCats[customCatIndex].names;
+  }
+} catch (err) { /* 読めなければ、前からの色だけの1カテゴリにする */ }
+
 let deleteMode = false;
 let pendingSlotIndex = -1;
 // 色選択モーダル・全削除確認モーダルは「カスタムカラー」と
@@ -2349,6 +2388,144 @@ function buildCustomPalette() {
   });
   btnPaletteExport.disabled = !customColors.some(Boolean);
   saveCustomColors();
+  buildCustomCats(); // 色の数が変わったので、カテゴリの説明も作り直す
+}
+
+// 選んでいる色の枠に印を付け直す（道具は変えない）
+function markSelectedSwatches() {
+  document.querySelectorAll('.swatch').forEach(s => {
+    s.classList.toggle('selected', s.style.background === hexToRgb(currentColor) || s.style.background === currentColor);
+  });
+}
+
+// カテゴリの並び（押して切り替え、ダブルクリック・✎で名前を変える、＋で足す、🗑で消す）
+const customCatsBar = document.getElementById('custom-cats');
+let renamingCustomCat = -1; // 名前を変えている途中のカテゴリ
+function buildCustomCats() {
+  // 並びが同じなら作り直さずに印と説明だけ変える（作り直すと、ダブルクリックの2回目が別のボタンに当たる）
+  const sig = JSON.stringify([customCats.map(c => c.name), renamingCustomCat]);
+  if (customCatsBar.dataset.sig === sig) {
+    customCatsBar.querySelectorAll('.custom-cat').forEach(b => {
+      const i = Number(b.dataset.cat);
+      b.classList.toggle('active', i === customCatIndex);
+      b.title = customCatTitle(customCats[i]);
+    });
+    return;
+  }
+  customCatsBar.dataset.sig = sig;
+  customCatsBar.innerHTML = '';
+  customCats.forEach((cat, i) => {
+    if (i === renamingCustomCat) {
+      const input = document.createElement('input');
+      input.className = 'custom-cat-input';
+      input.value = cat.name;
+      input.maxLength = CUSTOM_CAT_NAME_MAX;
+      input.setAttribute('aria-label', 'カテゴリの名前');
+      let done = false;
+      const finish = (keep, later) => {
+        if (done) return;
+        done = true;
+        const name = input.value.trim().slice(0, CUSTOM_CAT_NAME_MAX);
+        if (keep && name) cat.name = name;
+        renamingCustomCat = -1;
+        saveCustomColors();
+        // ほかの所を押して終えたときは、押したボタンのクリックが届いてから並びを作り直す
+        if (later) setTimeout(buildCustomCats, 250); else buildCustomCats();
+      };
+      input.addEventListener('keydown', e => {
+        e.stopPropagation(); // 入力中はショートカットとして使わない
+        if (e.key === 'Enter') finish(true);
+        if (e.key === 'Escape') finish(false);
+      });
+      input.addEventListener('blur', () => finish(true, true));
+      customCatsBar.appendChild(input);
+      requestAnimationFrame(() => { input.focus(); input.select(); });
+      return;
+    }
+    const b = document.createElement('button');
+    b.className = 'custom-cat' + (i === customCatIndex ? ' active' : '');
+    b.dataset.cat = i;
+    b.textContent = cat.name;
+    b.title = customCatTitle(cat);
+    b.addEventListener('click', () => switchCustomCat(i));
+    b.addEventListener('dblclick', () => renameCustomCat(i));
+    customCatsBar.appendChild(b);
+  });
+  const tool = (text, title, onClick, cls = '') => {
+    const b = document.createElement('button');
+    b.className = 'custom-cat-tool ' + cls;
+    b.textContent = text;
+    b.title = title;
+    b.addEventListener('click', onClick);
+    customCatsBar.appendChild(b);
+    return b;
+  };
+  if (customCats.length < CUSTOM_CAT_MAX) tool('＋', 'カテゴリを追加', addCustomCat);
+  tool('✎', '今のカテゴリの名前を変える', () => renameCustomCat(customCatIndex));
+  if (customCats.length > 1) tool('🗑', '今のカテゴリを削除', deleteCustomCat, 'danger');
+}
+function customCatTitle(cat) {
+  return `${cat.name}（${cat.colors.filter(Boolean).length}色）　押して切り替え、ダブルクリックで名前を変えられます。色をここへドラッグすると、このカテゴリへ移せます`;
+}
+function switchCustomCat(i) {
+  if (i === customCatIndex || !customCats[i]) return;
+  saveCustomColors();
+  customCatIndex = i;
+  customColors = customCats[i].colors;
+  customNames = customCats[i].names;
+  selectedCustomIndex = -1;
+  showPaletteHint('');
+  buildCustomPalette();
+  markSelectedSwatches();
+}
+function renameCustomCat(i) {
+  if (i !== customCatIndex) switchCustomCat(i);
+  renamingCustomCat = i;
+  buildCustomCats();
+}
+function addCustomCat() {
+  if (customCats.length >= CUSTOM_CAT_MAX) return;
+  let k = customCats.length + 1;
+  while (customCats.some(c => c.name === `カテゴリ${k}`)) k++;
+  customCats.push(emptyCustomCat(`カテゴリ${k}`));
+  switchCustomCat(customCats.length - 1);
+  renameCustomCat(customCatIndex); // 足したらすぐ名前を付けられるようにする
+}
+function deleteCustomCat() {
+  if (customCats.length < 2) return;
+  const cat = customCats[customCatIndex];
+  const n = cat.colors.filter(Boolean).length;
+  if (!n) { removeCustomCat(); return; } // 空のカテゴリは確かめずに消す
+  deleteAllTarget = 'category';
+  confirmModal.querySelector('p').textContent = `カテゴリ「${cat.name}」と、その中の${n}色を削除しますか？`;
+  confirmModal.style.display = 'flex';
+}
+function removeCustomCat() {
+  customCats.splice(customCatIndex, 1);
+  customCatIndex = Math.min(customCatIndex, customCats.length - 1);
+  customColors = customCats[customCatIndex].colors;
+  customNames = customCats[customCatIndex].names;
+  selectedCustomIndex = -1;
+  buildCustomPalette();
+  markSelectedSwatches();
+}
+// 色を別のカテゴリへ移す（ドラッグしてカテゴリの上で離したとき）。移せたら true
+function moveCustomColorToCat(from, catIdx) {
+  const dest = customCats[catIdx];
+  const slot = dest ? dest.colors.indexOf(null) : -1;
+  if (slot < 0) { showPaletteHint(dest ? `「${dest.name}」はいっぱいです（${CUSTOM_PALETTE_SIZE}色まで）` : ''); return false; }
+  dest.colors[slot] = customColors[from];
+  dest.names[slot] = customNames[from];
+  customColors[from] = null;
+  customNames[from] = '';
+  if (selectedCustomIndex === from) selectedCustomIndex = -1;
+  showPaletteHint(`「${dest.name}」へ移しました`);
+  return true;
+}
+function customCatAt(x, y) {
+  const el = document.elementFromPoint(x, y);
+  const chip = el && el.closest('#custom-cats > .custom-cat');
+  return chip ? Number(chip.dataset.cat) : null;
 }
 
 // ── カスタムカラーをドラッグで並べ替える ──
@@ -2387,6 +2564,11 @@ function moveCustomDrag(e) {
     d.over = over;
     if (over !== null && over !== d.from) customPaletteGrid.children[over].classList.add('drag-over');
   }
+  // カテゴリの上に来たら、そのカテゴリへ移せることを示す
+  const cat = customCatAt(e.clientX, e.clientY);
+  customCatsBar.querySelectorAll('.custom-cat').forEach(b => {
+    b.classList.toggle('drag-over', cat !== null && cat !== customCatIndex && Number(b.dataset.cat) === cat);
+  });
 }
 function endCustomDrag(e) {
   const d = customDrag;
@@ -2400,7 +2582,10 @@ function endCustomDrag(e) {
   customDragJustEnded = true;
   setTimeout(() => { customDragJustEnded = false; }, 0);
   const to = e.type === 'pointerup' ? customSlotAt(e.clientX, e.clientY) : null;
-  if (to !== null && to !== d.from) {
+  const toCat = e.type === 'pointerup' ? customCatAt(e.clientX, e.clientY) : null;
+  if (toCat !== null && toCat !== customCatIndex) {
+    moveCustomColorToCat(d.from, toCat);
+  } else if (to !== null && to !== d.from) {
     [customColors[d.from], customColors[to]] = [customColors[to], customColors[d.from]];
     [customNames[d.from], customNames[to]] = [customNames[to], customNames[d.from]];
     // 選んでいた枠も一緒に動かす
@@ -2413,8 +2598,7 @@ function endCustomDrag(e) {
 
 // ── 色選択モーダル（輪っか状のカラーピッカー） ──
 // 外側の輪で色相、内側の四角で鮮やかさと明るさを選ぶ（colorwheel.js）。
-// カスタムカラーの「＋」、画像変換に使う色の「＋」、パレット下の「🎨 色を選ぶ」、
-// 色履歴の一番大きい丸（今の色）から開く。
+// カスタムカラーの「＋」、画像変換に使う色の「＋」、色履歴の一番大きい丸（今の色）から開く。
 const colorPickModal = document.getElementById('color-pick-modal');
 // パネルを閉じている間（スマホ・タブレットでは画面外へずらしている）でも開けるよう、パネルの外に出しておく
 document.body.appendChild(colorPickModal);
@@ -2618,10 +2802,6 @@ window.addEventListener('keydown', e => {
   if (pagePicking && e.key === 'Escape') { e.stopPropagation(); endPagePick(null); }
 }, { capture: true });
 
-document.getElementById('btn-open-color-wheel').addEventListener('click', () => {
-  openColorPicker('current', -1, currentColor);
-});
-
 document.getElementById('btn-color-ok').addEventListener('click', () => {
   const hex = customColorPicker.value;
   if (pendingSlotTarget === 'current') {
@@ -2651,7 +2831,9 @@ btnDeleteMode.addEventListener('click', () => {
 
 btnDeleteAll.addEventListener('click', () => {
   deleteAllTarget = 'custom';
-  confirmModal.querySelector('p').textContent = 'カスタムカラーをすべて削除しますか？';
+  confirmModal.querySelector('p').textContent = customCats.length > 1
+    ? `カテゴリ「${customCats[customCatIndex].name}」の色をすべて削除しますか？`
+    : 'カスタムカラーをすべて削除しますか？';
   confirmModal.style.display = 'flex';
 });
 
@@ -2661,6 +2843,8 @@ document.getElementById('btn-confirm-ok').addEventListener('click', () => {
     buildConvertPalette();
   } else if (deleteAllTarget === 'import') {
     applyImportedPalette();
+  } else if (deleteAllTarget === 'category') {
+    removeCustomCat();
   } else {
     customColors.fill(null);
     customNames.fill('');
@@ -2703,6 +2887,9 @@ function exportPalette(format) {
   paletteExportModal.style.display = 'none';
   const colors = customColors.filter(Boolean);
   if (!colors.length) return;
+  // カテゴリが2つ以上あるときは、ファイル名をカテゴリの名前にする（書き出すのは今のカテゴリの色）
+  const catName = customCats.length > 1 ? customCats[customCatIndex].name.replace(/[\\/:*?"<>|\r\n\t]/g, '_') : '';
+  const base = catName || 'palette';
   if (format === 'gpl') {
     // .gpl は色ごとに名前を書ける（名前が無い色は色のコード）
     const lines = customColors.map((hex, i) => {
@@ -2711,9 +2898,9 @@ function exportPalette(format) {
       const name = (customNames[i] || '').replace(/[\t\r\n]/g, ' ') || hex.slice(1);
       return `${String(r).padStart(3)} ${String(g).padStart(3)} ${String(b).padStart(3)}\t${name}`;
     }).filter(Boolean);
-    downloadText('palette.gpl', ['GIMP Palette', 'Name: SuperDotEditor-KAI', 'Columns: 8', '#', ...lines, ''].join('\n'));
+    downloadText(`${base}.gpl`, ['GIMP Palette', `Name: ${catName || 'SuperDotEditor-KAI'}`, 'Columns: 8', '#', ...lines, ''].join('\n'));
   } else {
-    downloadText('palette.hex', colors.map(hex => hex.slice(1)).join('\n') + '\n');
+    downloadText(`${base}.hex`, colors.map(hex => hex.slice(1)).join('\n') + '\n');
   }
   showPaletteHint(`${colors.length}色を書き出しました`);
 }
@@ -2802,8 +2989,9 @@ async function importPaletteFile(file) {
   if (customColors.some(Boolean)) {
     // 今のカスタムカラーが消えてしまうので、先に確認する
     deleteAllTarget = 'import';
-    confirmModal.querySelector('p').textContent =
-      `今のカスタムカラーを、読み込んだ${pendingImport.colors.length}色に置き換えますか？`;
+    confirmModal.querySelector('p').textContent = customCats.length > 1
+      ? `カテゴリ「${customCats[customCatIndex].name}」の色を、読み込んだ${pendingImport.colors.length}色に置き換えますか？（別のカテゴリに入れるときは、先に＋でカテゴリを足してください）`
+      : `今のカスタムカラーを、読み込んだ${pendingImport.colors.length}色に置き換えますか？（別に残したいときは、先に＋でカテゴリを足してください）`;
     confirmModal.style.display = 'flex';
   } else {
     applyImportedPalette();
@@ -5952,6 +6140,7 @@ function applyRefView() {
   refBody.classList.add('zoomed'); // 画像はいつでもドラッグで動かせる（つかむ形のカーソル）
   btnRefFit.style.display = refView.fitted ? 'none' : '';
   btnRefFit.textContent = Math.round(refView.scale / refFitScale() * 100) + '%';
+  saveRefStateSoon(); // 画像ごとの倍率と位置を覚えておく
 }
 
 // 倍率を変える。(cx, cy)は表示領域内の基準点で、その下にある画像上の点が動かないようにする。
@@ -6001,6 +6190,8 @@ function refBodyPoint(clientX, clientY) {
 }
 
 function setRefWindowOpen(open) {
+  // 閉じる前に、見ていた倍率と位置を覚えておく（閉じると窓の大きさが読めなくなる）
+  if (!open && refWindow.style.display !== 'none' && refImages[refIndex]) refImages[refIndex].view = captureRefView();
   if (open) {
     if (!refGeom) refGeom = loadRefGeometry();
     refWindow.style.display = 'flex';
@@ -6010,25 +6201,30 @@ function setRefWindowOpen(open) {
   }
   btnRefToggle.classList.toggle('active', open);
   btnRefToggle.title = open ? '参考画像を閉じる' : '参考画像を表示';
+  saveRefState(); // 開いているかどうかも、次に開いたときのために覚えておく
 }
 
 // ── 参考画像は何枚でも持てる。「＜」「＞」（←→キー）で切り替え、🗑 で表示中の画像を消す ──
-let refImages = []; // { img（読み込んだ画像）, name }
+let refImages = []; // { id, img（読み込んだ画像）, name, view（見ていた倍率と位置。全体表示なら null） }
 let refIndex = -1;  // 表示している画像（無ければ -1）
+let refRestoring = false; // 前に入れた画像を読み直している間（その間は覚え直さない）
 const btnRefPrev = document.getElementById('btn-ref-prev');
 const btnRefNext = document.getElementById('btn-ref-next');
 const btnRefDelete = document.getElementById('btn-ref-delete');
 const refCount = document.getElementById('ref-count');
 
-// i 枚目を表示する（今の幅のまま、画像の縦横比に合う高さにして全体表示する）
-function showRefImage(i) {
+// i 枚目を表示する。その画像を前に見ていた倍率と位置に戻す（初めてなら全体表示）。
+// remember: 今出している画像の倍率と位置を覚えてから切り替えるか（消したあとは覚えない）
+function showRefImage(i, remember = true) {
   const title = refWindow.querySelector('.ref-title');
+  if (remember && refImages[refIndex]) refImages[refIndex].view = captureRefView();
   const many = refImages.length > 1;
   [btnRefPrev, btnRefNext, refCount].forEach(el => { el.style.display = many ? '' : 'none'; });
   btnRefDelete.style.display = refImages.length ? '' : 'none';
   if (!refImages.length) {
     // 1枚も無い：画像を選ぶ前の表示に戻す
     refIndex = -1;
+    saveRefState();
     refSampleCtx = null;
     refImg.removeAttribute('src');
     refImg.style.display = 'none';
@@ -6039,9 +6235,9 @@ function showRefImage(i) {
     refWindow.title = '';
     return;
   }
-  const firstImage = refIndex < 0; // 画像が無かった窓に、初めて画像を出すところか
+  const firstImage = refIndex < 0 && !refRestoring; // 画像が無かった窓に、初めて画像を出すところか
   refIndex = (i + refImages.length) % refImages.length; // 端まで行ったら反対の端へ回る
-  const { img, name } = refImages[refIndex];
+  const { img, name, view } = refImages[refIndex];
   refImg.src = img.src;
   refImg.style.display = '';
   refEmpty.style.display = 'none';
@@ -6057,31 +6253,140 @@ function showRefImage(i) {
   refWindow.title = name;
   refCount.textContent = `${refIndex + 1}/${refImages.length}`;
   setRefWindowOpen(true);
+  if (view) { restoreRefView(view); applyRefView(); }
   saveRefGeometry();
+  saveRefState();
 }
 
-// 画像を足す（いくつでも）。足し終えたら、最後に足した画像を表示する
+// 見ている倍率と位置を、窓の大きさに左右されない形で取り出す
+// （全体表示に対する倍率と、窓のまん中に来ている画像上の点）。全体表示なら null
+function captureRefView() {
+  if (!refBody.clientWidth) return refImages[refIndex] ? refImages[refIndex].view : null; // 窓を閉じている間は、覚えている値のまま
+  if (!refSampleCtx || refView.fitted) return null;
+  return {
+    rel: refView.scale / refFitScale(),
+    cx: (refBody.clientWidth / 2 - refView.ox) / refView.scale,
+    cy: (refBody.clientHeight / 2 - refView.oy) / refView.scale,
+  };
+}
+function restoreRefView(v) {
+  if (!v || ![v.rel, v.cx, v.cy].every(Number.isFinite)) { fitRefView(); return; }
+  const s = clampRefScale(v.rel * refFitScale());
+  refView = {
+    scale: s,
+    ox: refBody.clientWidth / 2 - v.cx * s,
+    oy: refBody.clientHeight / 2 - v.cy * s,
+    fitted: false,
+  };
+}
+
+// ── 参考画像を覚えておく ──
+// 入れた画像は、閉じても（アプリを終えても）このブラウザ（アプリ）の中に残し、次に開いたときにすぐ出す。
+// 画像そのものは IndexedDB に、並び・見ていた画像・画像ごとの倍率と位置・窓を開いていたかは localStorage に置く
+const REF_STATE_KEY = 'pixelart-ref-images';
+const refStore = (() => {
+  let dbPromise = null;
+  const open = () => dbPromise || (dbPromise = new Promise((resolve, reject) => {
+    const req = indexedDB.open('superdot-ref-images', 1);
+    req.onupgradeneeded = () => req.result.createObjectStore('images', { keyPath: 'id' });
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  }));
+  const run = (mode, fn) => open().then(db => new Promise((resolve, reject) => {
+    const tx = db.transaction('images', mode);
+    const req = fn(tx.objectStore('images'));
+    tx.oncomplete = () => resolve(req && req.result);
+    tx.onerror = tx.onabort = () => reject(tx.error);
+  }));
+  return {
+    put: rec => run('readwrite', st => st.put(rec)),
+    get: id => run('readonly', st => st.get(id)),
+    del: id => run('readwrite', st => st.delete(id)),
+  };
+})();
+let refStateTimer = 0;
+function saveRefState() {
+  if (refRestoring) return;
+  clearTimeout(refStateTimer);
+  refStateTimer = 0;
+  const views = {};
+  refImages.forEach((r, k) => {
+    const v = k === refIndex ? captureRefView() : r.view;
+    if (v) views[r.id] = v;
+  });
+  try {
+    localStorage.setItem(REF_STATE_KEY, JSON.stringify({
+      ids: refImages.map(r => r.id),
+      index: refIndex,
+      open: refWindow.style.display !== 'none',
+      views,
+    }));
+  } catch (err) { /* 覚えられなくても使うのに支障はない */ }
+}
+// 動かしたり拡大したりしている間は、止まってから覚える
+function saveRefStateSoon() {
+  if (refRestoring) return;
+  clearTimeout(refStateTimer);
+  refStateTimer = setTimeout(saveRefState, 400);
+}
+window.addEventListener('pagehide', () => { if (refStateTimer) saveRefState(); });
+
+// 前に入れた画像を読み直す（起動したとき）
+async function restoreRefImages() {
+  let state = null;
+  try { state = JSON.parse(localStorage.getItem(REF_STATE_KEY)); } catch (err) { /* 読めなければ何もしない */ }
+  if (!state || !Array.isArray(state.ids) || !state.ids.length) return;
+  refRestoring = true;
+  try {
+    for (const id of state.ids) {
+      const rec = await refStore.get(id).catch(() => null);
+      if (!rec || !rec.blob) continue;
+      const img = await blobToImage(rec.blob).catch(() => null);
+      if (!img) continue;
+      const v = state.views && state.views[id];
+      refImages.push({ id, img, name: rec.name || '参考画像', view: v || null });
+    }
+    if (refImages.length) {
+      const idx = Math.max(0, state.ids.filter(id => refImages.some(r => r.id === id)).indexOf(state.ids[state.index]));
+      showRefImage(idx, false);
+      if (!state.open) setRefWindowOpen(false);
+    }
+  } finally {
+    refRestoring = false;
+  }
+  saveRefState(); // 読めなかった画像を並びから外しておく
+}
+function blobToImage(blob) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = reject;
+    img.src = URL.createObjectURL(blob);
+  });
+}
+
+// 画像を足す（いくつでも）。足し終えたら、最後に足した画像を表示する。
+// 画像はこのブラウザ（アプリ）の中にも入れておき、次に開いたときに読み直す
 function loadRefImageFile(file) {
   if (!file || !file.type.startsWith('image/')) return;
-  const reader = new FileReader();
-  reader.onload = e => {
-    const img = new Image();
-    img.onload = () => {
-      refImages.push({ img, name: file.name });
-      showRefImage(refImages.length - 1);
-    };
-    img.src = e.target.result;
-  };
-  reader.readAsDataURL(file);
+  blobToImage(file).then(img => {
+    const id = `ref-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    const name = file.name || '参考画像';
+    refImages.push({ id, img, name, view: null });
+    showRefImage(refImages.length - 1);
+    refStore.put({ id, name, blob: file, added: Date.now() }).catch(() => { /* 入れておけなくても、今は見られる */ });
+  }).catch(() => { /* 読めない画像は足さない */ });
 }
 function loadRefImageFiles(files) {
   [...(files || [])].filter(f => f.type.startsWith('image/')).forEach(loadRefImageFile);
 }
 function deleteRefImage() {
   if (refIndex < 0) return;
-  refImages.splice(refIndex, 1);
+  const [gone] = refImages.splice(refIndex, 1);
+  refStore.del(gone.id).catch(() => {});
+  URL.revokeObjectURL(gone.img.src);
   // 消したあとは、同じ位置（＝次の画像）を出す。最後の画像を消したら1つ前
-  showRefImage(Math.min(refIndex, refImages.length - 1));
+  showRefImage(Math.min(refIndex, refImages.length - 1), false);
 }
 btnRefPrev.addEventListener('click', () => showRefImage(refIndex - 1));
 btnRefNext.addEventListener('click', () => showRefImage(refIndex + 1));
@@ -6555,6 +6860,7 @@ buildConvertPalette();
 restoreFloatPalettes();
 setColor('#3a3a38');
 setupRestoreButton();
+restoreRefImages(); // 前に入れた参考画像を読み直す（開いていたら窓も出す）
 initCells(cols, rows, false);
 resizeCanvases();
 // 初期表示でもキャンバスを中央に配置する。読み込み直後はレイアウトが

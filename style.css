@@ -381,6 +381,49 @@ button:disabled { opacity: 0.4; cursor: default; transform: none; }
   color: var(--text);
 }
 .swatch.delete-target { border-color: var(--danger); border-style: dashed; }
+/* カスタムカラーのカテゴリ（押して切り替える小さなボタン。入りきらなければ折り返す） */
+.custom-cats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  margin-bottom: 6px;
+}
+.custom-cats button,
+.dock .custom-cats button {
+  height: 22px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0 7px;
+  font-size: 11px;
+  border-radius: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: block;
+}
+.custom-cats .custom-cat.active {
+  background: var(--accent);
+  color: #fff;
+  border-color: var(--accent);
+}
+.custom-cats .custom-cat.drag-over { outline: 2px solid var(--accent); outline-offset: 1px; }
+.custom-cats .custom-cat-tool { padding: 0 6px; background: transparent; border-color: transparent; color: var(--text-muted); box-shadow: none; }
+.custom-cats .custom-cat-tool:hover { color: var(--text); border-color: var(--border); }
+.custom-cats .custom-cat-tool.danger:hover { color: var(--danger); }
+.custom-cat-input {
+  height: 22px;
+  width: 9em;
+  max-width: 100%;
+  padding: 0 7px;
+  font-size: 11px;
+  border: 1px solid var(--accent);
+  border-radius: 11px;
+  -webkit-user-select: text;
+  user-select: text;
+}
+.tablet-ui .custom-cats button,
+.tablet-ui .dock .custom-cats button,
+.tablet-ui .custom-cat-input { height: 28px; border-radius: 14px; font-size: 12px; }
 .custom-palette-actions {
   display: flex;
   gap: 4px;
@@ -2510,12 +2553,20 @@ body.art-preview .mini-scroll { display: none; }
 .shape-menu-dropdown .shape-opt { width: calc(50% - 2px); }
 .shape-menu-dropdown .shape-opt:first-child { width: 100%; }
 
-/* 右のパネル（色とレイヤー） */
+/* 右のパネル（色とレイヤー）
+   画面の上から下まで使う。メニュー・道具の設定・下の帯は、パネルの左で終わる（body の右の余白）。
+   縦向きのタブレットとスマホでは下に出す（このファイルの後ろのほう） */
 .dock {
   grid-area: dock;
   display: none;
   flex-direction: column;
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 40;
   width: var(--dock);
+  padding-top: var(--ios-top-gap, 0px);
   background: var(--surface);
   border-left: 1px solid var(--border);
   overflow-x: hidden;
@@ -2525,6 +2576,72 @@ body.art-preview .mini-scroll { display: none; }
 }
 .dock::-webkit-scrollbar { display: none; }
 body.dock-open .dock { display: flex; }
+body.dock-open { padding-right: var(--dock); }
+/* 欄はそれぞれの中でスクロールする。カラー・カスタムカラーは境目をドラッグして高さを変えられ、
+   レイヤーは残りの高さを全部使う（ボタンはパネルのいちばん下に並ぶ） */
+.dock > .panel-section { flex: none; }
+.dock > [data-fold="color"],
+.dock > [data-fold="custom"] {
+  display: flex;
+  flex-direction: column;
+  flex: 0 1 auto;
+  min-height: 64px;
+}
+.dock > .dock-layers {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-height: 200px;
+}
+.dock > #bone-section { flex: 0 1 auto; min-height: 120px; overflow-y: auto; scrollbar-width: thin; }
+.dock > .panel-section.folded,
+.dock > .panel-section.popped-out { flex: none; min-height: 0; }
+.dock > .panel-section > .popout-body,
+.dock > .dock-layers > .fold-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.dock > .panel-section > .popout-body > .palette-grid,
+.dock .layer-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  align-content: start;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  touch-action: pan-y;
+}
+.dock > .panel-section > .popout-body > :not(.palette-grid) { flex-shrink: 0; }
+.dock > .dock-layers .layer-actions { flex-shrink: 0; }
+.dock > .dock-layers .layer-opacity-row { flex-shrink: 0; }
+/* 欄の境目（ドラッグで上の欄の高さを変える） */
+.dock-splitter {
+  flex: none;
+  height: 7px;
+  margin: -4px 0 -3px;
+  position: relative;
+  z-index: 1;
+  cursor: row-resize;
+  touch-action: none;
+}
+.dock-splitter::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 2px;
+  width: 28px;
+  height: 3px;
+  margin-left: -14px;
+  border-radius: 2px;
+  background: var(--border-strong);
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.dock-splitter:hover::after,
+.dock-splitter.dragging::after { opacity: 1; }
+.panel-section.folded + .dock-splitter,
+.panel-section.popped-out + .dock-splitter { display: none; }
 .dock-backdrop { display: none; }
 .dock .panel-section { padding: 10px 12px; }
 .dock .panel-label { margin-bottom: 6px; }
@@ -2638,7 +2755,11 @@ header .sheet-tab:hover .sheet-tab-x { background: var(--border); color: var(--t
     grid-template-areas: "rail stage" "dock dock";
   }
   /* カラー・カスタムカラー・レイヤー（とボーン）を横に並べ、それぞれの中でスクロールする */
+  body.dock-open { padding-right: 0; }
+  .dock-splitter { display: none !important; }
   .dock {
+    position: static;
+    padding-top: 0;
     width: auto;
     height: 250px;
     border-left: none;
@@ -2759,12 +2880,16 @@ header .sheet-tab:hover .sheet-tab-x { background: var(--border); color: var(--t
   .rail-popover button { height: 36px; }
   .shape-menu-dropdown { width: auto; }
 
+  body.dock-open { padding-right: 0; }
+  .dock-splitter { display: none !important; }
   .dock {
     position: fixed;
+    top: auto;
     left: 0;
     right: 0;
     bottom: 0;
     z-index: 100;
+    padding-top: 0;
     width: auto;
     max-height: 62vh;
     max-height: 62dvh;
@@ -2773,6 +2898,12 @@ header .sheet-tab:hover .sheet-tab-x { background: var(--border); color: var(--t
     border-radius: 14px 14px 0 0;
     box-shadow: 0 -6px 24px rgba(0,0,0,0.18);
   }
+  /* 下から出すパネルは、欄ごとではなく全体をスクロールする */
+  .dock > .panel-section,
+  .dock > .panel-section > .popout-body,
+  .dock > .dock-layers > .fold-body { flex: none !important; min-height: 0 !important; }
+  .dock > .panel-section > .popout-body > .palette-grid,
+  .dock .layer-list { overflow: visible; }
   /* 指で押すので、色もボタンも大きめにする */
   .dock .panel-section { padding: 12px 14px; }
   .dock .palette-grid,
