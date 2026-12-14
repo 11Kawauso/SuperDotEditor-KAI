@@ -513,7 +513,7 @@ body.dock-open .confirm-modal.modal-side { padding-right: calc(var(--dock) + 16p
 .confirm-card p { font-size: 13px; margin-bottom: 14px; }
 
 /* 輪っか状のカラーピッカー */
-.color-pick-card { padding: 16px 18px; }
+.color-pick-card { padding: 16px 18px; max-height: calc(100vh - 16px); max-height: calc(100dvh - 16px); overflow-y: auto; } /* 低い画面（スマホの横向きなど）では中でスクロール */
 .color-wheel { display: flex; justify-content: center; margin-bottom: 12px; }
 .color-wheel-canvas { display: block; cursor: crosshair; }
 .color-pick-row {
@@ -546,6 +546,60 @@ body.dock-open .confirm-modal.modal-side { padding-right: calc(var(--dock) + 16p
   color: var(--text);
 }
 #btn-color-eyedropper { width: 34px; height: 30px; padding: 0; justify-content: center; flex-shrink: 0; }
+/* R・G・B の数字とスライダー（帯は「その値だけを変えたときの色」のグラデーション） */
+.color-rgb { display: flex; flex-direction: column; gap: 6px; margin: -4px 0 14px; }
+.color-rgb-row { display: flex; align-items: center; gap: 8px; }
+.color-rgb-key {
+  width: 12px;
+  flex-shrink: 0;
+  font-family: ui-monospace, monospace;
+  font-size: 12px;
+  color: var(--text-muted);
+  text-align: center;
+  cursor: pointer;
+}
+.color-rgb-num {
+  width: 52px;
+  height: 26px;
+  flex-shrink: 0;
+  padding: 0 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  font-family: ui-monospace, monospace;
+  font-size: 12px;
+  background: var(--surface);
+  color: var(--text);
+}
+.color-rgb-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  flex: 1;
+  min-width: 0;
+  height: 14px;
+  margin: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  cursor: pointer;
+  touch-action: none; /* 指で動かしても画面がスクロールしないように */
+}
+.color-rgb-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 12px;
+  height: 20px;
+  border: 1.5px solid #333;
+  border-radius: 4px;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(0,0,0,0.3);
+}
+.color-rgb-slider::-moz-range-thumb {
+  width: 10px;
+  height: 18px;
+  border: 1.5px solid #333;
+  border-radius: 4px;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(0,0,0,0.3);
+}
+.color-rgb-slider::-moz-range-track { background: transparent; }
 /* パレット下の「🎨 色を選ぶ」 */
 .color-wheel-open { width: 100%; justify-content: center; margin-top: 2px; }
 .confirm-actions { display: flex; gap: 8px; justify-content: center; }

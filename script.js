@@ -2729,10 +2729,64 @@ const colorNewEl = document.getElementById('color-new');
 const colorHexInput = document.getElementById('color-hex');
 const btnColorEyedropper = document.getElementById('btn-color-eyedropper');
 
-function showPickedColor(hex, fromHexInput) {
+function showPickedColor(hex, fromHexInput, fromRgb) {
   customColorPicker.value = hex;
   colorNewEl.style.background = hex;
   if (!fromHexInput) colorHexInput.value = hex;
+  updateRgbRows(hex, fromRgb);
+}
+
+// R・G・B の数字の欄とスライダー。輪っか・コード・スライダーのどれを動かしても、ほかも同じ色に合わせる。
+// スライダーの帯には「今の色から、その値だけを 0〜255 に変えたときの色」を出す
+const RGB_CHANNELS = [['R', '赤'], ['G', '緑'], ['B', '青']];
+const colorRgbEl = document.getElementById('color-rgb');
+const rgbRows = RGB_CHANNELS.map(([key, name], ch) => {
+  const row = document.createElement('div');
+  row.className = 'color-rgb-row';
+  row.innerHTML = `<label class="color-rgb-key">${key}</label>`
+    + `<input type="number" class="color-rgb-num" min="0" max="255" step="1" inputmode="numeric" aria-label="${name}（0〜255）">`
+    + `<input type="range" class="color-rgb-slider" min="0" max="255" step="1" aria-label="${name}のスライダー">`;
+  colorRgbEl.appendChild(row);
+  const num = row.querySelector('.color-rgb-num'), slider = row.querySelector('.color-rgb-slider');
+  row.querySelector('label').addEventListener('click', () => num.focus());
+  return { ch, num, slider };
+});
+const hexToRgbArr = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
+const rgbArrToHex = rgb => '#' + rgb.map(v => v.toString(16).padStart(2, '0')).join('');
+function updateRgbRows(hex, fromRgb) {
+  const rgb = hexToRgbArr(hex);
+  for (const { ch, num, slider } of rgbRows) {
+    // 打っている途中の欄は書き換えない（「12」を打とうとして「1」で直されないように）
+    if (!(fromRgb && document.activeElement === num)) num.value = rgb[ch];
+    slider.value = rgb[ch];
+    const lo = rgb.slice(), hi = rgb.slice();
+    lo[ch] = 0; hi[ch] = 255;
+    slider.style.background = `linear-gradient(to right, ${rgbArrToHex(lo)}, ${rgbArrToHex(hi)})`;
+  }
+}
+function applyRgbChannel(ch, value) {
+  const rgb = hexToRgbArr(customColorPicker.value);
+  rgb[ch] = Math.max(0, Math.min(255, Math.round(value)));
+  const hex = rgbArrToHex(rgb);
+  colorWheel.setHex(hex);
+  showPickedColor(hex, false, true);
+}
+for (const { ch, num, slider } of rgbRows) {
+  slider.addEventListener('input', () => applyRgbChannel(ch, +slider.value));
+  // 数字は 0〜255 の正しい数になった時点で反映し、欄を離れたときに範囲に収める
+  num.addEventListener('input', () => {
+    const v = parseInt(num.value, 10);
+    if (v >= 0 && v <= 255) applyRgbChannel(ch, v);
+  });
+  num.addEventListener('change', () => {
+    const v = parseInt(num.value, 10);
+    applyRgbChannel(ch, Number.isNaN(v) ? hexToRgbArr(customColorPicker.value)[ch] : v);
+    num.value = hexToRgbArr(customColorPicker.value)[ch];
+  });
+  num.addEventListener('keydown', e => {
+    if (e.key === 'Enter') { num.blur(); document.getElementById('btn-color-ok').click(); }
+    if (e.key === 'Escape') closeColorPicker();
+  });
 }
 const colorWheel = new ColorWheel(document.getElementById('color-wheel'), {
   size: 220,
