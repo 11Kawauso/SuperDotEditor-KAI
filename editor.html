@@ -608,6 +608,8 @@
       <div class="palette-grid" id="palette"></div>
       </div>
     </div>
+    <!-- 下の欄との境目。ドラッグで欄の高さを変える（layout.js） -->
+    <div class="dock-splitter" data-for="color" title="ドラッグで高さを変更（ダブルクリックで元に戻す）"></div>
 
     <!-- カスタムカラーパレット -->
     <div class="panel-section" data-popout="custom" data-popout-title="カスタムカラー" data-fold="custom">
@@ -626,6 +628,7 @@
       <div class="layer-hint" id="custom-palette-hint" style="display:none"></div>
       </div>
     </div>
+    <div class="dock-splitter" data-for="custom" title="ドラッグで高さを変更（ダブルクリックで元に戻す）"></div>
 
     <!-- レイヤー -->
     <div class="panel-section dock-layers" id="panel-tab-layers" data-fold="layers">
@@ -663,7 +666,13 @@
 <!-- パレット書き出し形式の選択モーダル -->
 <div class="confirm-modal" id="palette-export-modal" style="display:none">
   <div class="confirm-card">
-    <p>書き出す形式を選んでください</p>
+    <p>書き出す色と形式を選んでください</p>
+    <!-- カテゴリが2つ以上あるときだけ出す（script.js の exportPalette） -->
+    <div class="palette-export-scope" id="palette-export-scope">
+      <button id="btn-export-scope-all">全部のカテゴリ<span id="export-scope-all-info"></span></button>
+      <button id="btn-export-scope-current">今のカテゴリ<span id="export-scope-current-info"></span></button>
+    </div>
+    <div class="palette-export-note" id="palette-export-note"></div>
     <div class="palette-export-options">
       <button id="btn-export-hex" class="primary">.hex<span>Lospec など</span></button>
       <button id="btn-export-gpl" class="primary">.gpl<span>GIMP・Aseprite など</span></button>

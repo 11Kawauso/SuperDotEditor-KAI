@@ -2366,7 +2366,7 @@ function buildCustomPalette() {
     customCatsBar.appendChild(add);
   }
   trimCustomGrids();
-  btnPaletteExport.disabled = !customColors.some(Boolean);
+  btnPaletteExport.disabled = !customCats.some(c => c.colors.some(Boolean));
   markSelectedSwatches();
 }
 function buildCustomCatBlock(cat, k) {
@@ -2511,7 +2511,7 @@ function activateCustomCat(k) {
   selectedCustomIndex = -1;
   showPaletteHint('');
   customCatsBar.querySelectorAll('.custom-cat-block').forEach(b => b.classList.toggle('active', Number(b.dataset.cat) === k));
-  btnPaletteExport.disabled = !customColors.some(Boolean);
+  btnPaletteExport.disabled = !customCats.some(c => c.colors.some(Boolean));
   saveCustomColors();
 }
 // 見出しを押す → そのカテゴリの色を表示／非表示（作り直さないので、ダブルクリックもそのまま届く）
@@ -2950,8 +2950,40 @@ function downloadText(filename, text, type = 'text/plain') {
   setTimeout(() => URL.revokeObjectURL(url), 0);
 }
 
+// 書き出す範囲。カテゴリが2つ以上あるときは「全部のカテゴリ」か「今のカテゴリ」を選べる
+// 全部のときの .gpl は、カテゴリの区切りを「# カテゴリ: 名前」のコメント行で書く
+// （GIMP・Asepriteなどはコメントを読み飛ばすので1つのパレットになり、このアプリで読み込むとカテゴリも元に戻る）
+const GPL_CAT_MARK = 'カテゴリ:';
+let paletteExportAll = true;
+const btnExportScopeAll = document.getElementById('btn-export-scope-all');
+const btnExportScopeCurrent = document.getElementById('btn-export-scope-current');
+const anyCustomColor = () => customCats.some(c => c.colors.some(Boolean));
+function showPaletteExportScope() {
+  const multi = customCats.length > 1;
+  const curN = customColors.filter(Boolean).length;
+  if (!curN) paletteExportAll = true; // 今のカテゴリが空なら全部
+  document.getElementById('palette-export-scope').style.display = multi ? '' : 'none';
+  const all = multi && paletteExportAll;
+  btnExportScopeAll.classList.toggle('active', all);
+  btnExportScopeCurrent.classList.toggle('active', multi && !paletteExportAll);
+  btnExportScopeCurrent.disabled = !curN;
+  const total = customCats.reduce((n, c) => n + c.colors.filter(Boolean).length, 0);
+  document.getElementById('export-scope-all-info').textContent = `${customCats.length}つ・${total}色`;
+  document.getElementById('export-scope-current-info').textContent = `${customCats[customCatIndex].name}・${curN}色`;
+  const note = document.getElementById('palette-export-note');
+  note.textContent = all ? '.gpl はカテゴリ分けも入ります（このアプリで読み込むと元に戻ります）。.hex は色だけを並べます。' : '';
+  note.style.display = all ? '' : 'none';
+}
+btnExportScopeAll.addEventListener('click', () => { paletteExportAll = true; showPaletteExportScope(); });
+btnExportScopeCurrent.addEventListener('click', () => { paletteExportAll = false; showPaletteExportScope(); });
+
+const gplLine = (hex, name) => {
+  const [r, g, b] = [1, 3, 5].map(k => parseInt(hex.slice(k, k + 2), 16));
+  return `${String(r).padStart(3)} ${String(g).padStart(3)} ${String(b).padStart(3)}\t${(name || '').replace(/[\t\r\n]/g, ' ') || hex.slice(1)}`;
+};
 function exportPalette(format) {
   paletteExportModal.style.display = 'none';
+  if (customCats.length > 1 && paletteExportAll) { exportAllCategories(format); return; }
   const colors = customColors.filter(Boolean);
   if (!colors.length) return;
   // カテゴリが2つ以上あるときは、ファイル名をカテゴリの名前にする（書き出すのは今のカテゴリの色）
@@ -2971,17 +3003,40 @@ function exportPalette(format) {
   }
   showPaletteHint(`${colors.length}色を書き出しました`);
 }
+// 全部のカテゴリを1つのファイルに書き出す
+function exportAllCategories(format) {
+  const total = customCats.reduce((n, c) => n + c.colors.filter(Boolean).length, 0);
+  if (!total) return;
+  if (format === 'gpl') {
+    const lines = [];
+    customCats.forEach(cat => {
+      lines.push(`# ${GPL_CAT_MARK} ${cat.name.replace(/[\r\n]/g, ' ')}`);
+      cat.colors.forEach((hex, i) => { if (hex) lines.push(gplLine(hex, cat.names[i])); });
+    });
+    downloadText('カスタムカラー.gpl', ['GIMP Palette', 'Name: SuperDotEditor-KAI', 'Columns: 8', '#', ...lines, ''].join('\n'));
+  } else {
+    const colors = customCats.flatMap(c => c.colors.filter(Boolean));
+    downloadText('カスタムカラー.hex', colors.map(hex => hex.slice(1)).join('\n') + '\n');
+  }
+  showPaletteHint(`${customCats.length}つのカテゴリ・${total}色を書き出しました`);
+}
 
 // テキスト形式のパレットから色を取り出す。形式ごとに分けず、1行ずつ
 // 「16進6桁（#は任意）」「16進8桁（Paint.NETのAARRGGBB）」「R G B の3つの数」
 // のどれかに当てはまる行を色として読む。見出し行（GIMP Palette・JASC-PAL・
 // Name:・色数など）やコメント行（; や # で始まる行）はどれにも当てはまらないので自然に飛ばされる。
-function parsePaletteText(text, names = []) {
+// cats を渡すと、このアプリで全部のカテゴリを書き出した .gpl の区切り（# カテゴリ: 名前）を
+// { name, start }（start はそのカテゴリの最初の色の番号）として入れる
+function parsePaletteText(text, names = [], cats = null) {
   const colors = [];
   const toHex = v => v.toString(16).padStart(2, '0');
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.trim();
     let m;
+    if (cats && (m = line.match(/^#\s*カテゴリ:\s*(.*)$/))) {
+      cats.push({ name: m[1].trim().slice(0, CUSTOM_CAT_NAME_MAX), start: colors.length });
+      continue;
+    }
     if ((m = line.match(/^#?([0-9a-f]{6})$/i))) {
       colors.push('#' + m[1].toLowerCase());
     } else if ((m = line.match(/^([0-9a-f]{2})([0-9a-f]{6})$/i))) {
@@ -3033,14 +3088,16 @@ async function importPaletteFile(file) {
   if (!file) return;
   let colors;
   const names = []; // .gpl などで色に付いていた名前（colors と同じ並び）
+  const marks = []; // カテゴリの区切り（全部のカテゴリを書き出した .gpl のとき）
   try {
     colors = file.type.startsWith('image/')
       ? await parsePaletteImage(file)
-      : parsePaletteText(await file.text(), names);
+      : parsePaletteText(await file.text(), names, marks);
   } catch (err) {
     showPaletteHint('ファイルを読み込めませんでした');
     return;
   }
+  if (marks.length) { importPaletteCategories(colors, names, marks); return; }
   // 同じ色は1つにまとめる（名前は最初に出てきたものを使う）
   const unique = [], uniqueNames = [];
   colors.forEach((c, i) => {
@@ -3065,8 +3122,50 @@ async function importPaletteFile(file) {
   }
 }
 
+// カテゴリ分けの入った .gpl を読み込む → カスタムカラーを全部、読み込んだカテゴリに置き換える
+function importPaletteCategories(colors, names, marks) {
+  if (marks[0].start > 0) marks.unshift({ name: 'カテゴリ', start: 0 }); // 区切りより前の色
+  let total = 0;
+  const cats = marks.slice(0, CUSTOM_CAT_MAX).map((mk, k) => {
+    const end = k + 1 < marks.length ? marks[k + 1].start : colors.length;
+    const cat = emptyCustomCat(mk.name || `カテゴリ${k + 1}`);
+    let n = 0;
+    for (let i = mk.start; i < end && n < CUSTOM_PALETTE_SIZE; i++) {
+      if (cat.colors.includes(colors[i])) continue; // カテゴリの中の同じ色は1つにまとめる
+      cat.colors[n] = colors[i];
+      cat.names[n] = names[i] || '';
+      n++;
+    }
+    total += n;
+    return cat;
+  });
+  pendingImport = { cats, total };
+  if (anyCustomColor()) {
+    deleteAllTarget = 'import';
+    confirmModal.querySelector('p').textContent =
+      `今のカスタムカラー（全部のカテゴリ）を、読み込んだ${cats.length}つのカテゴリ・${total}色に置き換えますか？`;
+    confirmModal.style.display = 'flex';
+  } else {
+    applyImportedPalette();
+  }
+}
+
 function applyImportedPalette() {
   if (!pendingImport) return;
+  if (pendingImport.cats) {
+    const { cats, total } = pendingImport;
+    pendingImport = null;
+    customCats = cats;
+    customCatIndex = 0;
+    customColors = cats[0].colors;
+    customNames = cats[0].names;
+    selectedCustomIndex = -1;
+    deleteMode = false;
+    btnDeleteMode.classList.remove('active');
+    buildCustomPalette();
+    showPaletteHint(`${cats.length}つのカテゴリ・${total}色を読み込みました`);
+    return;
+  }
   const { colors, names, total } = pendingImport;
   pendingImport = null;
   customColors = Array.from({ length: CUSTOM_PALETTE_SIZE }, (_, i) => colors[i] || null);
@@ -3080,7 +3179,9 @@ function applyImportedPalette() {
 }
 
 btnPaletteExport.addEventListener('click', () => {
-  if (customColors.some(Boolean)) paletteExportModal.style.display = 'flex';
+  if (!anyCustomColor()) return;
+  showPaletteExportScope();
+  paletteExportModal.style.display = 'flex';
 });
 document.getElementById('btn-export-hex').addEventListener('click', () => exportPalette('hex'));
 document.getElementById('btn-export-gpl').addEventListener('click', () => exportPalette('gpl'));
