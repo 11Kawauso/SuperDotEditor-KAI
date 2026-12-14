@@ -2439,7 +2439,7 @@ header .key-hint { display: none; }
 /* 上の項目に付く設定（市松模様の大きさ）は、少し字下げする */
 .menu-sub-row { padding-left: 34px; height: 28px; }
 .checker-size { display: inline-flex; align-items: center; gap: 4px; color: var(--text-muted); }
-.checker-size input { width: 52px; }
+.checker-size input { width: 46px; }
 .menu-hint {
   max-width: 230px;
   padding: 4px 12px 6px;

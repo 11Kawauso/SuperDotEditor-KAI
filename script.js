@@ -42,10 +42,17 @@ let shiftHeld = false;
 let shiftBend = 0; // Shift＋クリックの線の曲がり具合（線の長さに対する、真ん中のふくらみの割合。＋−で向き）
 let altHeld = false;
 let started = false;
-// 市松模様（透明の目印）の四角1つが何マス分か。このブラウザに覚えておく
+// 市松模様（透明の目印）の四角1つが、横・縦それぞれ何マス分か。このブラウザに「横x縦」で覚えておく
+// （前は正方形の1つの数だけを覚えていたので、数が1つだけなら横も縦も同じにする）
 const CHECKER_SIZE_KEY = 'pixelart-checker-size';
-let checkerSize = 1;
-try { checkerSize = Math.max(1, Math.min(64, parseInt(localStorage.getItem(CHECKER_SIZE_KEY), 10) || 1)); } catch (err) { /* 読めなければ1マス */ }
+const CHECKER_MAX = 64;
+const clampChecker = n => Math.max(1, Math.min(CHECKER_MAX, Math.round(n) || 1));
+let checkerW = 1, checkerH = 1;
+try {
+  const saved = String(localStorage.getItem(CHECKER_SIZE_KEY) || '1').split('x');
+  checkerW = clampChecker(parseInt(saved[0], 10));
+  checkerH = saved.length > 1 ? clampChecker(parseInt(saved[1], 10)) : checkerW;
+} catch (err) { /* 読めなければ1マス */ }
 let brushSize = 1;
 let drawStyle = 'normal';
 let detectLine = false;
@@ -335,11 +342,12 @@ function drawBg() {
   const img = sctx.createImageData(cols, rows);
   const buf = new Uint32Array(img.data.buffer);
   const light = 0xffeeeeee, dark = 0xffcccccc; // ABGR（グレーなので並び順は不問）
-  const n = checkerSize; // 四角1つが何マス分か（「表示」メニューで変えられる）
+  // 四角1つが横・縦それぞれ何マス分か（「表示」メニューで変えられる）
   let i = 0;
   for (let r = 0; r < rows; r++) {
+    const rb = Math.floor(r / checkerH);
     for (let c = 0; c < cols; c++, i++) {
-      buf[i] = (Math.floor(r / n) + Math.floor(c / n)) % 2 === 0 ? dark : light;
+      buf[i] = (rb + Math.floor(c / checkerW)) % 2 === 0 ? dark : light;
     }
   }
   sctx.putImageData(img, 0, 0);
@@ -5864,24 +5872,30 @@ aspectW.value = aspect.w; aspectH.value = aspect.h;
 window.aspectGuideReady = true;
 updateAspectGuide();
 
-// ── 市松模様の大きさ（「表示」メニュー） ───────────────
-const checkerSizeInput = document.getElementById('checker-size');
-checkerSizeInput.value = checkerSize;
-function setCheckerSize(n) {
-  checkerSize = Math.max(1, Math.min(64, Math.round(n) || 1));
+// ── 市松模様の大きさ（「表示」メニュー）：横と縦を別々に決められる（2×3、16×32 など） ──
+const checkerWInput = document.getElementById('checker-size-w');
+const checkerHInput = document.getElementById('checker-size-h');
+checkerWInput.value = checkerW;
+checkerHInput.value = checkerH;
+function setCheckerSize(w, h) {
+  checkerW = clampChecker(w);
+  checkerH = clampChecker(h);
   drawBg();
-  try { localStorage.setItem(CHECKER_SIZE_KEY, String(checkerSize)); } catch (err) { /* 覚えられなくても変えられる */ }
+  try { localStorage.setItem(CHECKER_SIZE_KEY, checkerW + 'x' + checkerH); } catch (err) { /* 覚えられなくても変えられる */ }
 }
-// 入力の途中（空や範囲外）では書き直さず、入れ終えたときに範囲に収める
-checkerSizeInput.addEventListener('input', () => {
-  const n = parseInt(checkerSizeInput.value, 10);
-  if (n >= 1 && n <= 64) setCheckerSize(n);
+[[checkerWInput, 'w'], [checkerHInput, 'h']].forEach(([input, side]) => {
+  const apply = n => side === 'w' ? setCheckerSize(n, checkerH) : setCheckerSize(checkerW, n);
+  // 入力の途中（空や範囲外）では書き直さず、入れ終えたときに範囲に収める
+  input.addEventListener('input', () => {
+    const n = parseInt(input.value, 10);
+    if (n >= 1 && n <= CHECKER_MAX) apply(n);
+  });
+  input.addEventListener('change', () => {
+    apply(parseInt(input.value, 10));
+    input.value = side === 'w' ? checkerW : checkerH;
+  });
+  input.addEventListener('keydown', e => { if (e.key === 'Enter') input.blur(); });
 });
-checkerSizeInput.addEventListener('change', () => {
-  setCheckerSize(parseInt(checkerSizeInput.value, 10));
-  checkerSizeInput.value = checkerSize;
-});
-checkerSizeInput.addEventListener('keydown', e => { if (e.key === 'Enter') checkerSizeInput.blur(); });
 
 // ── 周りの色（「表示」メニュー） ──────────────────────
 // 白・灰・黒のほか、好きな色も選べる。選んだ色はこのブラウザに覚えておく

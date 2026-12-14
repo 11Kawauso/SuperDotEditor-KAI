@@ -143,9 +143,9 @@
         <label class="menu-check"><input type="checkbox" id="show-rulers" checked> 定規</label>
         <label class="menu-check" title="マス数が偶数なら真ん中のマスの境目に線を、奇数なら真ん中の列・行を色付けして表示します"><input type="checkbox" id="show-center-lines" checked> 中心線</label>
         <label class="menu-check" title="透明なところの目印の市松模様を出す・消す"><input type="checkbox" id="show-checker" checked> 市松模様（透明の目印）</label>
-        <div class="menu-row menu-sub-row" title="市松模様の四角1つを、何マス分の大きさにするか（1〜64）">
-          <label for="checker-size">市松模様の大きさ</label>
-          <span class="checker-size"><input type="number" id="checker-size" class="size-input" min="1" max="64" value="1" inputmode="numeric"> マス</span>
+        <div class="menu-row menu-sub-row" title="市松模様の四角1つを、横・縦それぞれ何マス分の大きさにするか（1〜64）。2×3 や 16×32 のような長方形にもできます">
+          <label for="checker-size-w">市松模様の大きさ</label>
+          <span class="checker-size"><input type="number" id="checker-size-w" class="size-input" min="1" max="64" value="1" inputmode="numeric" aria-label="市松模様の横の大きさ（マス）"> × <input type="number" id="checker-size-h" class="size-input" min="1" max="64" value="1" inputmode="numeric" aria-label="市松模様の縦の大きさ（マス）"> マス</span>
         </div>
         <div class="menu-row" title="キャンバスの周りの色。描いた絵の色は変わりません">
           <span>周りの色</span>
