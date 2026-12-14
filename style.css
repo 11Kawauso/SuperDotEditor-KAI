@@ -350,9 +350,9 @@ button:disabled { opacity: 0.4; cursor: default; transform: none; }
 .palette-grid > * { min-width: 0; }
 .swatch-empty { overflow: hidden; }
 /* カスタムカラーのドラッグでの並べ替え */
-#custom-palette .swatch { touch-action: none; }
-#custom-palette .drag-source { opacity: 0.35; }
-#custom-palette .drag-over { outline: 2px solid var(--accent); outline-offset: 1px; }
+.custom-cat-grid .swatch { touch-action: none; }
+.custom-cat-grid .drag-source { opacity: 0.35; }
+.custom-cat-grid .drag-over { outline: 2px solid var(--accent); outline-offset: 1px; }
 .custom-drag-ghost {
   position: fixed;
   left: 0;
@@ -381,49 +381,88 @@ button:disabled { opacity: 0.4; cursor: default; transform: none; }
   color: var(--text);
 }
 .swatch.delete-target { border-color: var(--danger); border-style: dashed; }
-/* カスタムカラーのカテゴリ（押して切り替える小さなボタン。入りきらなければ折り返す） */
-.custom-cats {
+/* カスタムカラーのカテゴリ（見出しと色の枠を縦に並べる。見出しを押すと表示／非表示） */
+.custom-cats { display: flex; flex-direction: column; gap: 4px; }
+.custom-cat-block .custom-cat-grid { margin-bottom: 2px; }
+.custom-cat-grid > .slot-extra { display: none !important; }
+.custom-cat-block.closed .custom-cat-grid { display: none; }
+.custom-cat-head {
   display: flex;
-  flex-wrap: wrap;
-  gap: 3px;
-  margin-bottom: 6px;
+  align-items: center;
+  gap: 4px;
+  min-height: 22px;
+  border-radius: 4px;
 }
-.custom-cats button,
-.dock .custom-cats button {
-  height: 22px;
+.custom-cat-head.drag-over { outline: 2px solid var(--accent); outline-offset: 1px; }
+.custom-cat-name {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 1 auto;
   min-width: 0;
-  max-width: 100%;
-  padding: 0 7px;
-  font-size: 11px;
-  border-radius: 11px;
+  padding: 2px 2px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+  cursor: pointer;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  display: block;
+  user-select: none;
+  -webkit-user-select: none;
 }
-.custom-cats .custom-cat.active {
-  background: var(--accent);
-  color: #fff;
-  border-color: var(--accent);
+.custom-cat-name::before { content: '▾'; font-size: 10px; flex-shrink: 0; }
+.custom-cat-block.closed .custom-cat-name::before { content: '▸'; }
+.custom-cat-name:hover { color: var(--text); }
+/* 今のカテゴリ（全削除・書出・読込の対象）は見出しを濃くする */
+.custom-cat-block.active .custom-cat-name { color: var(--accent); }
+.custom-cat-count { font-size: 10px; color: var(--text-muted); flex-shrink: 0; margin-right: auto; }
+.custom-cat-head .custom-cat-tool,
+.dock .custom-cat-head .custom-cat-tool {
+  height: 20px;
+  min-width: 0;
+  padding: 0 4px;
+  font-size: 11px;
+  background: transparent;
+  border: 1px solid transparent;
+  box-shadow: none;
+  color: var(--text-muted);
+  opacity: 0.55;
 }
-.custom-cats .custom-cat.drag-over { outline: 2px solid var(--accent); outline-offset: 1px; }
-.custom-cats .custom-cat-tool { padding: 0 6px; background: transparent; border-color: transparent; color: var(--text-muted); box-shadow: none; }
-.custom-cats .custom-cat-tool:hover { color: var(--text); border-color: var(--border); }
-.custom-cats .custom-cat-tool.danger:hover { color: var(--danger); }
+.custom-cat-head:hover .custom-cat-tool { opacity: 1; }
+@media (hover: none) { .custom-cat-head .custom-cat-tool { opacity: 1; } } /* 指で使うときは薄くしない */
+.custom-cat-head .custom-cat-tool:hover { color: var(--text); border-color: var(--border); }
+.custom-cat-head .custom-cat-tool.danger:hover { color: var(--danger); }
+.custom-cat-add,
+.dock .custom-cat-add {
+  align-self: flex-start;
+  height: 22px;
+  padding: 0 8px;
+  font-size: 11px;
+  background: transparent;
+  border: 1px dashed var(--border-strong);
+  box-shadow: none;
+  color: var(--text-muted);
+}
+.custom-cat-add:hover { color: var(--text); border-color: var(--text-muted); }
 .custom-cat-input {
   height: 22px;
-  width: 9em;
+  width: 10em;
   max-width: 100%;
   padding: 0 7px;
-  font-size: 11px;
+  font-size: 12px;
   border: 1px solid var(--accent);
-  border-radius: 11px;
+  border-radius: 4px;
   -webkit-user-select: text;
   user-select: text;
 }
-.tablet-ui .custom-cats button,
-.tablet-ui .dock .custom-cats button,
-.tablet-ui .custom-cat-input { height: 28px; border-radius: 14px; font-size: 12px; }
+.tablet-ui .custom-cat-head { min-height: 30px; }
+.tablet-ui .custom-cat-name { font-size: 13px; }
+.tablet-ui .custom-cat-head .custom-cat-tool,
+.tablet-ui .dock .custom-cat-head .custom-cat-tool { height: 28px; padding: 0 8px; opacity: 1; }
+.tablet-ui .custom-cat-add,
+.tablet-ui .dock .custom-cat-add,
+.tablet-ui .custom-cat-input { height: 28px; font-size: 12px; }
 .custom-palette-actions {
   display: flex;
   gap: 4px;
@@ -2577,16 +2616,10 @@ body.art-preview .mini-scroll { display: none; }
 .dock::-webkit-scrollbar { display: none; }
 body.dock-open .dock { display: flex; }
 body.dock-open { padding-right: var(--dock); }
-/* 欄はそれぞれの中でスクロールする。カラー・カスタムカラーは境目をドラッグして高さを変えられ、
-   レイヤーは残りの高さを全部使う（ボタンはパネルのいちばん下に並ぶ） */
+/* カラー・カスタムカラーは中身の高さのまま全部見せ（欄の中でスクロールしない）、
+   レイヤーは残りの高さを全部使って、その中でスクロールする（ボタンはパネルのいちばん下に並ぶ）。
+   画面が低くて入りきらないときだけ、パネル全体がスクロールする */
 .dock > .panel-section { flex: none; }
-.dock > [data-fold="color"],
-.dock > [data-fold="custom"] {
-  display: flex;
-  flex-direction: column;
-  flex: 0 1 auto;
-  min-height: 64px;
-}
 .dock > .dock-layers {
   display: flex;
   flex-direction: column;
@@ -2596,14 +2629,12 @@ body.dock-open { padding-right: var(--dock); }
 .dock > #bone-section { flex: 0 1 auto; min-height: 120px; overflow-y: auto; scrollbar-width: thin; }
 .dock > .panel-section.folded,
 .dock > .panel-section.popped-out { flex: none; min-height: 0; }
-.dock > .panel-section > .popout-body,
 .dock > .dock-layers > .fold-body {
   display: flex;
   flex-direction: column;
   flex: 1 1 auto;
   min-height: 0;
 }
-.dock > .panel-section > .popout-body > .palette-grid,
 .dock .layer-list {
   flex: 1 1 auto;
   min-height: 0;
@@ -2612,36 +2643,8 @@ body.dock-open { padding-right: var(--dock); }
   scrollbar-width: thin;
   touch-action: pan-y;
 }
-.dock > .panel-section > .popout-body > :not(.palette-grid) { flex-shrink: 0; }
 .dock > .dock-layers .layer-actions { flex-shrink: 0; }
 .dock > .dock-layers .layer-opacity-row { flex-shrink: 0; }
-/* 欄の境目（ドラッグで上の欄の高さを変える） */
-.dock-splitter {
-  flex: none;
-  height: 7px;
-  margin: -4px 0 -3px;
-  position: relative;
-  z-index: 1;
-  cursor: row-resize;
-  touch-action: none;
-}
-.dock-splitter::after {
-  content: '';
-  position: absolute;
-  left: 50%;
-  top: 2px;
-  width: 28px;
-  height: 3px;
-  margin-left: -14px;
-  border-radius: 2px;
-  background: var(--border-strong);
-  opacity: 0;
-  transition: opacity 0.15s;
-}
-.dock-splitter:hover::after,
-.dock-splitter.dragging::after { opacity: 1; }
-.panel-section.folded + .dock-splitter,
-.panel-section.popped-out + .dock-splitter { display: none; }
 .dock-backdrop { display: none; }
 .dock .panel-section { padding: 10px 12px; }
 .dock .panel-label { margin-bottom: 6px; }
@@ -2756,7 +2759,6 @@ header .sheet-tab:hover .sheet-tab-x { background: var(--border); color: var(--t
   }
   /* カラー・カスタムカラー・レイヤー（とボーン）を横に並べ、それぞれの中でスクロールする */
   body.dock-open { padding-right: 0; }
-  .dock-splitter { display: none !important; }
   .dock {
     position: static;
     padding-top: 0;
@@ -2881,7 +2883,6 @@ header .sheet-tab:hover .sheet-tab-x { background: var(--border); color: var(--t
   .shape-menu-dropdown { width: auto; }
 
   body.dock-open { padding-right: 0; }
-  .dock-splitter { display: none !important; }
   .dock {
     position: fixed;
     top: auto;
@@ -2900,9 +2901,7 @@ header .sheet-tab:hover .sheet-tab-x { background: var(--border); color: var(--t
   }
   /* 下から出すパネルは、欄ごとではなく全体をスクロールする */
   .dock > .panel-section,
-  .dock > .panel-section > .popout-body,
   .dock > .dock-layers > .fold-body { flex: none !important; min-height: 0 !important; }
-  .dock > .panel-section > .popout-body > .palette-grid,
   .dock .layer-list { overflow: visible; }
   /* 指で押すので、色もボタンも大きめにする */
   .dock .panel-section { padding: 12px 14px; }

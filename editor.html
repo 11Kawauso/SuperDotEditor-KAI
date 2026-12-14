@@ -608,17 +608,14 @@
       <div class="palette-grid" id="palette"></div>
       </div>
     </div>
-    <!-- 下の欄との境目。ドラッグで欄の高さを変える（layout.js） -->
-    <div class="dock-splitter" data-for="color" title="ドラッグで高さを変更（ダブルクリックで元に戻す）"></div>
 
     <!-- カスタムカラーパレット -->
     <div class="panel-section" data-popout="custom" data-popout-title="カスタムカラー" data-fold="custom">
       <div class="panel-label panel-label-row"><span class="fold-toggle">カスタムカラー</span><button class="popout-btn" title="パネルから切り出して、画面の好きな場所に置く"></button></div>
       <div class="popout-placeholder">画面に切り出しています</div>
       <div class="popout-body">
-      <!-- カテゴリ（押して切り替え、ダブルクリックで名前を変える。script.js の buildCustomCats） -->
+      <!-- カテゴリごとに見出しと色の枠を縦に並べる。見出しを押すと表示／非表示（script.js の buildCustomPalette） -->
       <div class="custom-cats" id="custom-cats"></div>
-      <div class="palette-grid" id="custom-palette"></div>
       <div class="custom-palette-actions">
         <button id="btn-delete-mode">削除</button>
         <button id="btn-delete-all" class="danger">全削除</button>
@@ -629,7 +626,6 @@
       <div class="layer-hint" id="custom-palette-hint" style="display:none"></div>
       </div>
     </div>
-    <div class="dock-splitter" data-for="custom" title="ドラッグで高さを変更（ダブルクリックで元に戻す）"></div>
 
     <!-- レイヤー -->
     <div class="panel-section dock-layers" id="panel-tab-layers" data-fold="layers">

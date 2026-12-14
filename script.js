@@ -2263,7 +2263,6 @@ function hexToRgb(hex) {
 const CUSTOM_PALETTE_SIZE = 48;
 // 最後に押して選んだカスタムカラーの枠。選んでいる枠をもう一度押すと、その枠の色を変えられる
 let selectedCustomIndex = -1;
-const customPaletteGrid = document.getElementById('custom-palette');
 const customColorPicker = document.getElementById('custom-color-picker');
 const btnDeleteMode = document.getElementById('btn-delete-mode');
 const btnDeleteAll = document.getElementById('btn-delete-all');
@@ -2309,7 +2308,7 @@ let customNames = loadCustomNames();
 
 // ── カスタムカラーのカテゴリ ──
 // 色をカテゴリ（肌・髪など）ごとに分けておける。カテゴリごとに48色の枠を持ち、
-// customColors・customNames は今選んでいるカテゴリの枠をそのまま指す（ほかの所はカテゴリを気にしなくてよい）
+// customColors・customNames は今のカテゴリ（最後に押した色・見出しのカテゴリ）の枠をそのまま指す（ほかの所はカテゴリを気にしなくてよい）
 const CUSTOM_CATS_KEY = 'pixelart-custom-color-cats';
 const CUSTOM_CAT_MAX = 30;
 const CUSTOM_CAT_NAME_MAX = 16;
@@ -2317,15 +2316,17 @@ const emptyCustomCat = name => ({
   name,
   colors: Array(CUSTOM_PALETTE_SIZE).fill(null),
   names: Array(CUSTOM_PALETTE_SIZE).fill(''),
+  hidden: false, // 見出しを押して色を隠しているか
 });
 // カテゴリが無かったころの色は「カテゴリ1」に入れる
-let customCats = [{ name: 'カテゴリ1', colors: customColors, names: customNames }];
+let customCats = [{ name: 'カテゴリ1', colors: customColors, names: customNames, hidden: false }];
 let customCatIndex = 0;
 try {
   const saved = JSON.parse(localStorage.getItem(CUSTOM_CATS_KEY));
   if (saved && Array.isArray(saved.cats) && saved.cats.length) {
     customCats = saved.cats.slice(0, CUSTOM_CAT_MAX).map((c, k) => {
       const cat = emptyCustomCat(typeof c.name === 'string' && c.name.trim() ? c.name.trim().slice(0, CUSTOM_CAT_NAME_MAX) : `カテゴリ${k + 1}`);
+      cat.hidden = c.hidden === true;
       (Array.isArray(c.colors) ? c.colors : []).slice(0, CUSTOM_PALETTE_SIZE).forEach((hex, i) => {
         if (typeof hex === 'string' && /^#[0-9a-f]{6}$/i.test(hex)) {
           cat.colors[i] = hex.toLowerCase();
@@ -2347,19 +2348,97 @@ let pendingSlotIndex = -1;
 let pendingSlotTarget = 'custom'; // 'custom' | 'convert' | 'current'（今の色を直接変える）
 let deleteAllTarget = 'custom';   // 'custom' | 'convert' | 'import'（パレット読み込みの上書き確認）
 
+// カスタムカラーは、カテゴリごとに見出し（押すと表示／非表示）と色の枠を縦に並べる。
+// 枠は「最後の色の次の空き」がある段まで出し、使っていない段は出さない（色を足すと段が増える）。
+// 押した色・枠のカテゴリが「今のカテゴリ」になる（全削除・書出・読込はこのカテゴリが対象）
+const customCatsBar = document.getElementById('custom-cats');
+let renamingCustomCat = -1; // 名前を変えている途中のカテゴリ
 function buildCustomPalette() {
-  customPaletteGrid.innerHTML = '';
-  customColors.forEach((color, i) => {
+  saveCustomColors();
+  customCatsBar.innerHTML = '';
+  customCats.forEach((cat, k) => customCatsBar.appendChild(buildCustomCatBlock(cat, k)));
+  if (customCats.length < CUSTOM_CAT_MAX) {
+    const add = document.createElement('button');
+    add.className = 'custom-cat-add';
+    add.textContent = '＋ カテゴリを追加';
+    add.title = 'カテゴリを追加（肌・髪など、色を分けてまとめておけます）';
+    add.addEventListener('click', addCustomCat);
+    customCatsBar.appendChild(add);
+  }
+  trimCustomGrids();
+  btnPaletteExport.disabled = !customColors.some(Boolean);
+  markSelectedSwatches();
+}
+function buildCustomCatBlock(cat, k) {
+  const block = document.createElement('div');
+  block.className = 'custom-cat-block' + (k === customCatIndex ? ' active' : '') + (cat.hidden ? ' closed' : '');
+  block.dataset.cat = k;
+  const head = document.createElement('div');
+  head.className = 'custom-cat-head';
+  block.appendChild(head);
+  if (k === renamingCustomCat) {
+    const input = document.createElement('input');
+    input.className = 'custom-cat-input';
+    input.value = cat.name;
+    input.maxLength = CUSTOM_CAT_NAME_MAX;
+    input.setAttribute('aria-label', 'カテゴリの名前');
+    let done = false;
+    const finish = (keep, later) => {
+      if (done) return;
+      done = true;
+      const name = input.value.trim().slice(0, CUSTOM_CAT_NAME_MAX);
+      if (keep && name) cat.name = name;
+      renamingCustomCat = -1;
+      saveCustomColors();
+      // ほかの所を押して終えたときは、押した所のクリックが届いてから作り直す
+      if (later) setTimeout(buildCustomPalette, 250); else buildCustomPalette();
+    };
+    input.addEventListener('keydown', e => {
+      e.stopPropagation(); // 入力中はショートカットとして使わない
+      if (e.key === 'Enter') finish(true);
+      if (e.key === 'Escape') finish(false);
+    });
+    input.addEventListener('blur', () => finish(true, true));
+    head.appendChild(input);
+    requestAnimationFrame(() => { input.focus(); input.select(); });
+  } else {
+    const name = document.createElement('div');
+    name.className = 'custom-cat-name';
+    name.setAttribute('role', 'button');
+    name.textContent = cat.name;
+    name.title = customCatTitle(cat);
+    name.addEventListener('click', () => toggleCustomCat(k));
+    name.addEventListener('dblclick', () => renameCustomCat(k));
+    head.appendChild(name);
+    const count = document.createElement('span');
+    count.className = 'custom-cat-count';
+    count.textContent = `${cat.colors.filter(Boolean).length}色`;
+    head.appendChild(count);
+    const tool = (text, title, onClick, cls = '') => {
+      const b = document.createElement('button');
+      b.className = 'custom-cat-tool ' + cls;
+      b.textContent = text;
+      b.title = title;
+      b.addEventListener('click', onClick);
+      head.appendChild(b);
+    };
+    tool('✎', 'このカテゴリの名前を変える', () => renameCustomCat(k));
+    if (customCats.length > 1) tool('🗑', 'このカテゴリを削除', () => deleteCustomCat(k), 'danger');
+  }
+  const grid = document.createElement('div');
+  grid.className = 'palette-grid custom-cat-grid';
+  cat.colors.forEach((color, i) => {
+    const s = document.createElement('div');
+    s.dataset.index = i;
     if (color) {
-      const s = document.createElement('div');
       s.className = 'swatch' + (deleteMode ? ' delete-target' : '');
-      s.dataset.index = i;
       s.style.background = color;
-      const name = customNames[i];
-      s.title = `${name ? `${name}（${color}）` : color}　選んでいるときにもう一度押すと、色と名前を変えられます。ドラッグで並べ替え`;
-      if (!deleteMode) s.addEventListener('pointerdown', e => startCustomDrag(e, i));
+      const nm = cat.names[i];
+      s.title = `${nm ? `${nm}（${color}）` : color}　選んでいるときにもう一度押すと、色と名前を変えられます。ドラッグで並べ替え`;
+      if (!deleteMode) s.addEventListener('pointerdown', e => { activateCustomCat(k); startCustomDrag(e, i); });
       s.addEventListener('click', () => {
         if (customDragJustEnded) return; // ドラッグで並べ替えたときは、選んだことにしない
+        activateCustomCat(k);
         if (deleteMode) {
           customColors[i] = null;
           customNames[i] = '';
@@ -2372,24 +2451,46 @@ function buildCustomPalette() {
           selectedCustomIndex = i;
         }
       });
-      customPaletteGrid.appendChild(s);
     } else {
-      const s = document.createElement('div');
       s.className = 'swatch-empty';
-      s.dataset.index = i;
       s.textContent = '＋';
       if (deleteMode) {
         s.style.opacity = '0.3';
         s.style.pointerEvents = 'none';
       }
-      s.addEventListener('click', () => { if (!customDragJustEnded) openColorPicker('custom', i, currentColor); });
-      customPaletteGrid.appendChild(s);
+      s.addEventListener('click', () => {
+        if (customDragJustEnded) return;
+        activateCustomCat(k);
+        openColorPicker('custom', i, currentColor);
+      });
     }
+    grid.appendChild(s);
   });
-  btnPaletteExport.disabled = !customColors.some(Boolean);
-  saveCustomColors();
-  buildCustomCats(); // 色の数が変わったので、カテゴリの説明も作り直す
+  block.appendChild(grid);
+  return block;
 }
+// 列の数（パネル・小窓・タブレットで変わる）。隠れているときは CSS の repeat(…) の数を使う
+function customGridCols(grid) {
+  const v = getComputedStyle(grid).gridTemplateColumns || '';
+  const m = /repeat\(\s*(\d+)/.exec(v);
+  const n = m ? Number(m[1]) : v.split(' ').filter(Boolean).length;
+  return n > 0 ? n : 12;
+}
+// 使っていない段の枠を隠す（最後の色の次の空きがある段まで出す）
+function trimCustomGrids() {
+  customCatsBar.querySelectorAll('.custom-cat-block').forEach(block => {
+    const cat = customCats[Number(block.dataset.cat)];
+    const grid = block.querySelector('.custom-cat-grid');
+    if (!cat || !grid) return;
+    const cols = customGridCols(grid);
+    let last = -1;
+    cat.colors.forEach((c, i) => { if (c) last = i; });
+    const count = Math.min(CUSTOM_PALETTE_SIZE, Math.max(1, Math.ceil((last + 2) / cols)) * cols);
+    [...grid.children].forEach((s, i) => s.classList.toggle('slot-extra', i >= count));
+  });
+}
+// パネルの幅（列の数）が変わったら、出す段を数え直す
+if (window.ResizeObserver) new ResizeObserver(() => trimCustomGrids()).observe(customCatsBar);
 
 // 選んでいる色の枠に印を付け直す（道具は変えない）
 function markSelectedSwatches() {
@@ -2397,102 +2498,48 @@ function markSelectedSwatches() {
     s.classList.toggle('selected', s.style.background === hexToRgb(currentColor) || s.style.background === currentColor);
   });
 }
-
-// カテゴリの並び（押して切り替え、ダブルクリック・✎で名前を変える、＋で足す、🗑で消す）
-const customCatsBar = document.getElementById('custom-cats');
-let renamingCustomCat = -1; // 名前を変えている途中のカテゴリ
-function buildCustomCats() {
-  // 並びが同じなら作り直さずに印と説明だけ変える（作り直すと、ダブルクリックの2回目が別のボタンに当たる）
-  const sig = JSON.stringify([customCats.map(c => c.name), renamingCustomCat]);
-  if (customCatsBar.dataset.sig === sig) {
-    customCatsBar.querySelectorAll('.custom-cat').forEach(b => {
-      const i = Number(b.dataset.cat);
-      b.classList.toggle('active', i === customCatIndex);
-      b.title = customCatTitle(customCats[i]);
-    });
-    return;
-  }
-  customCatsBar.dataset.sig = sig;
-  customCatsBar.innerHTML = '';
-  customCats.forEach((cat, i) => {
-    if (i === renamingCustomCat) {
-      const input = document.createElement('input');
-      input.className = 'custom-cat-input';
-      input.value = cat.name;
-      input.maxLength = CUSTOM_CAT_NAME_MAX;
-      input.setAttribute('aria-label', 'カテゴリの名前');
-      let done = false;
-      const finish = (keep, later) => {
-        if (done) return;
-        done = true;
-        const name = input.value.trim().slice(0, CUSTOM_CAT_NAME_MAX);
-        if (keep && name) cat.name = name;
-        renamingCustomCat = -1;
-        saveCustomColors();
-        // ほかの所を押して終えたときは、押したボタンのクリックが届いてから並びを作り直す
-        if (later) setTimeout(buildCustomCats, 250); else buildCustomCats();
-      };
-      input.addEventListener('keydown', e => {
-        e.stopPropagation(); // 入力中はショートカットとして使わない
-        if (e.key === 'Enter') finish(true);
-        if (e.key === 'Escape') finish(false);
-      });
-      input.addEventListener('blur', () => finish(true, true));
-      customCatsBar.appendChild(input);
-      requestAnimationFrame(() => { input.focus(); input.select(); });
-      return;
-    }
-    const b = document.createElement('button');
-    b.className = 'custom-cat' + (i === customCatIndex ? ' active' : '');
-    b.dataset.cat = i;
-    b.textContent = cat.name;
-    b.title = customCatTitle(cat);
-    b.addEventListener('click', () => switchCustomCat(i));
-    b.addEventListener('dblclick', () => renameCustomCat(i));
-    customCatsBar.appendChild(b);
-  });
-  const tool = (text, title, onClick, cls = '') => {
-    const b = document.createElement('button');
-    b.className = 'custom-cat-tool ' + cls;
-    b.textContent = text;
-    b.title = title;
-    b.addEventListener('click', onClick);
-    customCatsBar.appendChild(b);
-    return b;
-  };
-  if (customCats.length < CUSTOM_CAT_MAX) tool('＋', 'カテゴリを追加', addCustomCat);
-  tool('✎', '今のカテゴリの名前を変える', () => renameCustomCat(customCatIndex));
-  if (customCats.length > 1) tool('🗑', '今のカテゴリを削除', deleteCustomCat, 'danger');
-}
 function customCatTitle(cat) {
-  return `${cat.name}（${cat.colors.filter(Boolean).length}色）　押して切り替え、ダブルクリックで名前を変えられます。色をここへドラッグすると、このカテゴリへ移せます`;
+  return `${cat.name}（${cat.colors.filter(Boolean).length}色）　押して表示／非表示、ダブルクリックで名前を変えられます。色をここへドラッグすると、このカテゴリへ移せます`;
 }
-function switchCustomCat(i) {
-  if (i === customCatIndex || !customCats[i]) return;
+// カテゴリ k を「今のカテゴリ」にする（作り直さず、印だけ付け替える）
+function activateCustomCat(k) {
+  if (k === customCatIndex || !customCats[k]) return;
   saveCustomColors();
-  customCatIndex = i;
-  customColors = customCats[i].colors;
-  customNames = customCats[i].names;
+  customCatIndex = k;
+  customColors = customCats[k].colors;
+  customNames = customCats[k].names;
   selectedCustomIndex = -1;
   showPaletteHint('');
-  buildCustomPalette();
-  markSelectedSwatches();
+  customCatsBar.querySelectorAll('.custom-cat-block').forEach(b => b.classList.toggle('active', Number(b.dataset.cat) === k));
+  btnPaletteExport.disabled = !customColors.some(Boolean);
+  saveCustomColors();
 }
-function renameCustomCat(i) {
-  if (i !== customCatIndex) switchCustomCat(i);
-  renamingCustomCat = i;
-  buildCustomCats();
+// 見出しを押す → そのカテゴリの色を表示／非表示（作り直さないので、ダブルクリックもそのまま届く）
+function toggleCustomCat(k) {
+  const cat = customCats[k];
+  if (!cat) return;
+  activateCustomCat(k);
+  cat.hidden = !cat.hidden;
+  const block = customCatsBar.querySelector(`.custom-cat-block[data-cat="${k}"]`);
+  if (block) block.classList.toggle('closed', cat.hidden);
+  saveCustomColors();
+}
+function renameCustomCat(k) {
+  activateCustomCat(k);
+  renamingCustomCat = k;
+  buildCustomPalette();
 }
 function addCustomCat() {
   if (customCats.length >= CUSTOM_CAT_MAX) return;
-  let k = customCats.length + 1;
-  while (customCats.some(c => c.name === `カテゴリ${k}`)) k++;
-  customCats.push(emptyCustomCat(`カテゴリ${k}`));
-  switchCustomCat(customCats.length - 1);
+  let n = customCats.length + 1;
+  while (customCats.some(c => c.name === `カテゴリ${n}`)) n++;
+  customCats.push(emptyCustomCat(`カテゴリ${n}`));
+  activateCustomCat(customCats.length - 1);
   renameCustomCat(customCatIndex); // 足したらすぐ名前を付けられるようにする
 }
-function deleteCustomCat() {
+function deleteCustomCat(k) {
   if (customCats.length < 2) return;
+  activateCustomCat(k);
   const cat = customCats[customCatIndex];
   const n = cat.colors.filter(Boolean).length;
   if (!n) { removeCustomCat(); return; } // 空のカテゴリは確かめずに消す
@@ -2507,9 +2554,8 @@ function removeCustomCat() {
   customNames = customCats[customCatIndex].names;
   selectedCustomIndex = -1;
   buildCustomPalette();
-  markSelectedSwatches();
 }
-// 色を別のカテゴリへ移す（ドラッグしてカテゴリの上で離したとき）。移せたら true
+// 色を別のカテゴリへ移す（ドラッグしてカテゴリの見出しの上で離したとき）。移せたら true
 function moveCustomColorToCat(from, catIdx) {
   const dest = customCats[catIdx];
   const slot = dest ? dest.colors.indexOf(null) : -1;
@@ -2522,14 +2568,17 @@ function moveCustomColorToCat(from, catIdx) {
   showPaletteHint(`「${dest.name}」へ移しました`);
   return true;
 }
+// その場所にあるカテゴリの見出しの番号（無ければ null）
 function customCatAt(x, y) {
   const el = document.elementFromPoint(x, y);
-  const chip = el && el.closest('#custom-cats > .custom-cat');
-  return chip ? Number(chip.dataset.cat) : null;
+  const head = el && el.closest('.custom-cat-head');
+  const block = head && head.closest('.custom-cat-block');
+  return block ? Number(block.dataset.cat) : null;
 }
 
 // ── カスタムカラーをドラッグで並べ替える ──
 // 色の枠を押したまま動かすと、別の枠の所で離したときにその枠と入れ替わる（空の枠ならそこへ移る）。
+// ほかのカテゴリの枠へも移せる。見出しの上で離すと、そのカテゴリの空いている枠へ移る。
 // 名前も一緒に動く。少しだけ動いたときは、ふつうに押したこととして色を選ぶ
 let customDrag = null;          // { from, id, x, y, ghost, over }
 let customDragJustEnded = false; // ドラッグの直後に来るクリックを無視する
@@ -2540,10 +2589,15 @@ function startCustomDrag(e, from) {
   document.addEventListener('pointerup', endCustomDrag);
   document.addEventListener('pointercancel', endCustomDrag);
 }
+// その場所にある色の枠（{ cat, i }。無ければ null）
 function customSlotAt(x, y) {
   const el = document.elementFromPoint(x, y);
-  const slot = el && el.closest('#custom-palette > [data-index]');
-  return slot ? Number(slot.dataset.index) : null;
+  const slot = el && el.closest('.custom-cat-grid > [data-index]');
+  const block = slot && slot.closest('.custom-cat-block');
+  return block ? { cat: Number(block.dataset.cat), i: Number(slot.dataset.index) } : null;
+}
+function customSlotEl(slot) {
+  return slot && customCatsBar.querySelector(`.custom-cat-block[data-cat="${slot.cat}"] .custom-cat-grid > [data-index="${slot.i}"]`);
 }
 function moveCustomDrag(e) {
   const d = customDrag;
@@ -2554,20 +2608,26 @@ function moveCustomDrag(e) {
     d.ghost.className = 'custom-drag-ghost';
     d.ghost.style.background = customColors[d.from];
     document.body.appendChild(d.ghost);
-    customPaletteGrid.children[d.from].classList.add('drag-source');
+    const src = customSlotEl({ cat: customCatIndex, i: d.from });
+    if (src) src.classList.add('drag-source');
   }
   e.preventDefault();
   d.ghost.style.transform = `translate(${e.clientX - 12}px, ${e.clientY - 12}px)`;
   const over = customSlotAt(e.clientX, e.clientY);
-  if (over !== d.over) {
-    if (d.over !== null && customPaletteGrid.children[d.over]) customPaletteGrid.children[d.over].classList.remove('drag-over');
-    d.over = over;
-    if (over !== null && over !== d.from) customPaletteGrid.children[over].classList.add('drag-over');
+  const key = over ? `${over.cat}:${over.i}` : null;
+  if (key !== d.over) {
+    const old = d.over && customSlotEl({ cat: Number(d.over.split(':')[0]), i: Number(d.over.split(':')[1]) });
+    if (old) old.classList.remove('drag-over');
+    d.over = key;
+    if (over && !(over.cat === customCatIndex && over.i === d.from)) {
+      const el = customSlotEl(over);
+      if (el) el.classList.add('drag-over');
+    }
   }
-  // カテゴリの上に来たら、そのカテゴリへ移せることを示す
+  // ほかのカテゴリの見出しの上に来たら、そのカテゴリへ移せることを示す
   const cat = customCatAt(e.clientX, e.clientY);
-  customCatsBar.querySelectorAll('.custom-cat').forEach(b => {
-    b.classList.toggle('drag-over', cat !== null && cat !== customCatIndex && Number(b.dataset.cat) === cat);
+  customCatsBar.querySelectorAll('.custom-cat-block').forEach(b => {
+    b.querySelector('.custom-cat-head').classList.toggle('drag-over', cat !== null && cat !== customCatIndex && Number(b.dataset.cat) === cat);
   });
 }
 function endCustomDrag(e) {
@@ -2585,15 +2645,22 @@ function endCustomDrag(e) {
   const toCat = e.type === 'pointerup' ? customCatAt(e.clientX, e.clientY) : null;
   if (toCat !== null && toCat !== customCatIndex) {
     moveCustomColorToCat(d.from, toCat);
-  } else if (to !== null && to !== d.from) {
-    [customColors[d.from], customColors[to]] = [customColors[to], customColors[d.from]];
-    [customNames[d.from], customNames[to]] = [customNames[to], customNames[d.from]];
-    // 選んでいた枠も一緒に動かす
-    if (selectedCustomIndex === d.from) selectedCustomIndex = to;
-    else if (selectedCustomIndex === to) selectedCustomIndex = d.from;
+  } else if (to && !(to.cat === customCatIndex && to.i === d.from)) {
+    const src = customCats[customCatIndex];
+    const dst = customCats[to.cat];
+    [src.colors[d.from], dst.colors[to.i]] = [dst.colors[to.i], src.colors[d.from]];
+    [src.names[d.from], dst.names[to.i]] = [dst.names[to.i], src.names[d.from]];
+    if (to.cat === customCatIndex) {
+      // 選んでいた枠も一緒に動かす
+      if (selectedCustomIndex === d.from) selectedCustomIndex = to.i;
+      else if (selectedCustomIndex === to.i) selectedCustomIndex = d.from;
+    } else {
+      if (selectedCustomIndex === d.from) selectedCustomIndex = -1;
+      if (dst.hidden) { dst.hidden = false; } // 隠しているカテゴリへ入れたときは見えるようにする
+      showPaletteHint(`「${dst.name}」へ移しました`);
+    }
   }
   buildCustomPalette();
-  setColor(currentColor); // 選んでいる色の枠の印を付け直す
 }
 
 // ── 色選択モーダル（輪っか状のカラーピッカー） ──
