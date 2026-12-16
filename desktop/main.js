@@ -137,9 +137,37 @@ app.whenReady().then(() => {
     return net.fetch(pathToFileURL(file).toString());
   });
   createWindow();
+  setTimeout(setupAutoUpdate, 5000); // 開いてすぐは絵を描き始める邪魔をしないよう、少し待ってから確かめる
 });
 
 app.on('window-all-closed', () => app.quit());
+
+// ── 自動更新 ──
+// GitHub の Releases に新しい版が出ていたら、裏でダウンロードしておき、終わったら再起動するかを聞く。
+// 「あとで」を選んだときは、次にアプリを閉じたときに入れ替わる。
+// 組み立てていない（npm start）ときと、SUPERDOT_NO_UPDATE を指定したとき（動作を確かめるとき用）は何もしない。
+function setupAutoUpdate() {
+  if (!app.isPackaged || process.env.SUPERDOT_NO_UPDATE) return;
+  let autoUpdater;
+  try { ({ autoUpdater } = require('electron-updater')); } catch (err) { return; }
+  autoUpdater.autoDownload = true;
+  autoUpdater.autoInstallOnAppQuit = true;
+  autoUpdater.on('update-downloaded', async info => {
+    const { response } = await dialog.showMessageBox(mainWindow, {
+      type: 'info',
+      buttons: ['今すぐ再起動して更新', 'あとで'],
+      defaultId: 0,
+      cancelId: 1,
+      title: 'スーパードットエディター・改',
+      message: `新しい版（${info.version}）の準備ができました。`,
+      detail: '「あとで」を選ぶと、次にアプリを閉じたときに新しい版に入れ替わります。\n描いた絵は自動で保存されているので、再起動しても「前回の続きから」で戻せます。',
+    });
+    // 入れ替えの画面は出さずに入れて、終わったらアプリを開き直す
+    if (response === 0) autoUpdater.quitAndInstall(true, true);
+  });
+  autoUpdater.on('error', () => { /* オフラインなど。次に開いたときにまた確かめる */ });
+  autoUpdater.checkForUpdates().catch(() => {});
+}
 
 // ── 作品の保存（ギャラリー） ──
 // 1作品＝1ファイル（<作品名>.dotkai.json）。中身は「作品ファイルとして保存」と同じなので、

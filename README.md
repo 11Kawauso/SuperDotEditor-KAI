@@ -153,6 +153,15 @@ python dev_server.py 8123
 - タブやアドレスバーが無いので、キャンバスを広く使えます（F11 で全画面）
 - ログイン・クラウド保存・PEPORIS は入っていません
 - 「ギャラリーに保存」（Ctrl+S）すると、`ドキュメント\SuperDotEditor` に作品ファイル（`.dotkai.json`）として保存します。数の上限はありません。削除した作品はごみ箱に移ります。このフォルダのファイルは、ブラウザ版の「作品ファイルを開く」でも開けます
+- 新しい版が出ると、アプリを開いたときに裏でダウンロードし、「今すぐ再起動して更新」か「あとで」（次に閉じたときに更新）を選べます
+
+### ダウンロード
+
+[Releases](https://github.com/11Kawauso/SuperDotEditor-KAI/releases/latest) から `SuperDotEditor-KAI-Setup-<版>.exe` をダウンロードして実行します。署名をしていないので、初めて実行すると Windows の「PC が保護されました」が出ます。「詳細情報 ▸ 実行」で入れられます。
+
+### 自動で組み立てて配る仕組み
+
+`main` に push すると、GitHub Actions（`.github/workflows/desktop-release.yml`）が Windows の上でアプリを組み立て、Releases に新しい版（`1.1.<動いた回数>`）として置きます。手元で組み立て直す必要はありません。README などアプリの中身に関係しない変更だけのときは動きません。Actions の画面の「Run workflow」から手で動かすこともできます。
 
 ### 組み立て方
 
@@ -176,9 +185,9 @@ npm start
 npm run build
 ```
 
-で、`desktop\dist\SuperDotEditor-KAI Setup 1.0.0.exe`（インストーラー）ができます。署名をしていないので、初めて実行すると Windows の「PC が保護されました」が出ます。「詳細情報 ▸ 実行」で入れられます。
+で、`desktop\dist\SuperDotEditor-KAI-Setup-1.0.0.exe`（インストーラー）ができます（Releases には置きません）。手元で組み立てたものは版が `1.0.0` なので、入れて開くと Releases の新しい版に自動で更新されます。
 
-アプリはサイトのファイルを中に持っているので、`editor.html` や `script.js` などを直したら、`npm run build` し直して入れ直すと反映されます。
+アプリはサイトのファイルを中に持っているので、`editor.html` や `script.js` などを直したら、push すれば Releases の新しい版に入り、入れてあるアプリも自動で更新されます。
 
 ## 作者
 

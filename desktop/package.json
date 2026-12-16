@@ -7,7 +7,8 @@
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "build": "electron-builder --win nsis"
+    "build": "electron-builder --win nsis --publish never",
+    "release": "electron-builder --win nsis --publish always"
   },
   "build": {
     "appId": "local.superdoteditor.kai",
@@ -41,17 +42,27 @@
       "target": "nsis",
       "icon": "build/icon.ico"
     },
+    "publish": {
+      "provider": "github",
+      "owner": "11Kawauso",
+      "repo": "SuperDotEditor-KAI",
+      "releaseType": "release"
+    },
     "nsis": {
       "oneClick": false,
       "perMachine": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "ドットエディター改"
+      "shortcutName": "ドットエディター改",
+      "artifactName": "SuperDotEditor-KAI-Setup-${version}.${ext}"
     }
   },
   "devDependencies": {
     "electron": "^45.3.2",
     "electron-builder": "^26.18.0"
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
   }
 }

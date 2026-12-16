@@ -1,0 +1,49 @@
+# デスクトップアプリ（Windows）を GitHub の上で組み立てて、Releases に置く。
+# main に push するたびに動くので、手元で npm run build しなくても、いつも最新のインストーラーが Releases にある。
+# 入れてあるアプリは、開いたときにここを見て、新しい版があれば自動で更新する（desktop/main.js の setupAutoUpdate）。
+# Actions の画面の「Run workflow」から、手で動かすこともできる。
+name: デスクトップアプリを作って配る
+
+on:
+  push:
+    branches: [main]
+    # アプリの中身が変わらない変更では作らない
+    paths-ignore:
+      - 'README.md'
+      - 'firestore.rules'
+      - '.claude/**'
+  workflow_dispatch:
+
+permissions:
+  contents: write # Releases に置くため
+
+# 続けて push したときは、前のを止めずに順番に作る（版の番号が飛ばないように）
+concurrency:
+  group: desktop-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - run: npm ci
+
+      # 版の番号は「1.1.<このワークフローが動いた回数>」。動くたびに1ずつ増えるので、新しい版ほど大きい
+      - name: 版の番号を決める
+        run: npm version "1.1.${{ github.run_number }}" --no-git-tag-version
+
+      - name: 組み立てて Releases に置く
+        run: npm run release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
