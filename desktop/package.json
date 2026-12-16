@@ -46,7 +46,7 @@
       "provider": "github",
       "owner": "11Kawauso",
       "repo": "SuperDotEditor-KAI",
-      "releaseType": "release"
+      "releaseType": "draft"
     },
     "nsis": {
       "oneClick": false,
