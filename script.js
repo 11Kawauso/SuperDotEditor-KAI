@@ -160,8 +160,49 @@ function getLayerCanvas(layer, forceRebuild) {
   if (forceRebuild) {
     const lctx = entry.canvas.getContext('2d');
     lctx.putImageData(layerImageData(lctx, layer.cells), 0, 0);
+    entry.cells = layer.cells;
   }
   return entry.canvas;
+}
+
+// ── 描いている途中の描き直しを軽くする ──
+// ペン・消しゴムで描いている間は、塗ったマスの範囲（paintDirty）だけを覚えておき、
+// 今のレイヤーの絵のうちその範囲だけを作り直す（毎回キャンバス全体を作り直すと、大きいキャンバスで重い）。
+// 全体を描き直す drawCells() を呼ぶと、覚えた範囲は捨てる（全体を作り直すので要らない）。
+let paintDirty = null; // {c1, r1, c2, r2}
+function markDirty(c1, r1, c2, r2) {
+  const d = paintDirty;
+  if (!d) { paintDirty = {c1, r1, c2, r2}; return; }
+  if (c1 < d.c1) d.c1 = c1;
+  if (r1 < d.r1) d.r1 = r1;
+  if (c2 > d.c2) d.c2 = c2;
+  if (r2 > d.r2) d.r2 = r2;
+}
+function drawPaintedCells() {
+  const d = paintDirty;
+  const active = layers[activeLayerIndex];
+  const entry = active && layerCanvasCache.get(active);
+  // 作り直しの元が今の絵と違う・範囲が広いときは、全体を描き直す
+  if (!d || !entry || entry.w !== cols || entry.h !== rows || entry.cells !== active.cells
+    || (d.c2 - d.c1 + 1) * (d.r2 - d.r1 + 1) > cols * rows / 2) {
+    drawCells();
+    return;
+  }
+  paintDirty = null;
+  const w = d.c2 - d.c1 + 1, h = d.r2 - d.r1 + 1;
+  const lctx = entry.canvas.getContext('2d');
+  const img = lctx.createImageData(w, h);
+  const buf = new Uint32Array(img.data.buffer);
+  let i = 0;
+  for (let r = d.r1; r <= d.r2; r++) {
+    const row = active.cells[r];
+    for (let c = d.c1; c <= d.c2; c++, i++) {
+      const hex = row[c];
+      if (hex) buf[i] = hexToU32(hex);
+    }
+  }
+  lctx.putImageData(img, d.c1, d.r1);
+  drawCells(true); // 今のレイヤーは作り直さずに、全部のレイヤーを重ね直す
 }
 
 // アクティブでないレイヤーの中身を直接書き換えたときに呼ぶ
@@ -355,7 +396,9 @@ function drawBg() {
   ctx.drawImage(scratch, 0, 0, cols, rows, 0, 0, cols * px, rows * px);
 }
 
-function drawCells() {
+// keepActive: 今のレイヤーの絵を作り直さない（drawPaintedCells で塗った所だけ直したとき）
+function drawCells(keepActive) {
+  if (!keepActive) paintDirty = null;
   const px = cellPx();
   const ctx = cMain.getContext('2d');
   ctx.clearRect(0, 0, cMain.width, cMain.height);
@@ -366,7 +409,7 @@ function drawCells() {
     // 各レイヤーを等倍で用意し、まとめて拡大コピーする。
     // 1マスずつfillRectするより速く、レイヤー単位の不透明度も従来どおり効く。
     // 描画対象のアクティブレイヤーだけは毎回作り直す。
-    const lc = getLayerCanvas(layer, layer === activeLayer);
+    const lc = getLayerCanvas(layer, layer === activeLayer && !keepActive);
     ctx.globalAlpha = layer.opacity;
     ctx.drawImage(lc, 0, 0, cols, rows, 0, 0, cols * px, rows * px);
   }
@@ -426,17 +469,31 @@ function brushRect(col, row) {
   };
 }
 
+// 選択範囲の外を暗くする。マウスを動かすたびに呼ばれるので、暗くする絵（1マス=1ピクセル）は
+// 選択範囲が変わったときだけ作り、あとはそれを拡大して写す（1マスずつ塗ると大きいキャンバスで重い）
+let selOverlayCache = { mask: null, cols: 0, rows: 0, canvas: null };
 function drawSelectionOverlay(ctx) {
   if (!selectionMask) return;
   const px = cellPx();
-  ctx.fillStyle = 'rgba(0,0,0,0.3)';
-  for (let r = 0; r < rows; r++) {
-    for (let c = 0; c < cols; c++) {
-      if (!selectionMask[r][c]) {
-        ctx.fillRect(c * px, r * px, px, px);
-      }
+  const cache = selOverlayCache;
+  if (cache.mask !== selectionMask || cache.cols !== cols || cache.rows !== rows) {
+    if (!cache.canvas) cache.canvas = document.createElement('canvas');
+    cache.canvas.width = cols;
+    cache.canvas.height = rows;
+    const sctx = cache.canvas.getContext('2d');
+    const img = sctx.createImageData(cols, rows);
+    const buf = new Uint32Array(img.data.buffer);
+    const shade = (77 << 24) >>> 0; // 黒・不透明度0.3（ABGR）
+    let i = 0;
+    for (let r = 0; r < rows; r++) {
+      const m = selectionMask[r];
+      for (let c = 0; c < cols; c++, i++) if (!(m && m[c])) buf[i] = shade;
     }
+    sctx.putImageData(img, 0, 0);
+    cache.mask = selectionMask; cache.cols = cols; cache.rows = rows;
   }
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(cache.canvas, 0, 0, cols, rows, 0, 0, cols * px, rows * px);
 }
 
 function drawOverlayCell(col, row) {
@@ -499,11 +556,30 @@ function symPoints(r, c) {
 // 1マスを塗る（対称がオンなら鏡写しの位置にも）。キャンバスの外と、塗れないマス（ロック・選択範囲の外）は飛ばす
 function setCell(r, c, value) {
   if (!symH && !symV) {
-    if (c >= 0 && c < cols && r >= 0 && r < rows && isCellEditable(r, c)) cells[r][c] = value;
+    if (c >= 0 && c < cols && r >= 0 && r < rows && isCellEditable(r, c)) { cells[r][c] = value; markDirty(c, r, c, r); }
     return;
   }
   for (const [pr, pc] of symPoints(r, c)) {
-    if (pc >= 0 && pc < cols && pr >= 0 && pr < rows && isCellEditable(pr, pc)) cells[pr][pc] = value;
+    if (pc >= 0 && pc < cols && pr >= 0 && pr < rows && isCellEditable(pr, pc)) { cells[pr][pc] = value; markDirty(pc, pr, pc, pr); }
+  }
+}
+// 四角の範囲をまとめて塗る（対称がオンなら鏡写しの四角も）。setCell を1マスずつ呼ぶのと同じ結果になる
+function fillCellRect(c1, r1, c2, r2, value) {
+  if (activeLayerLocked()) return;
+  const rects = (symH || symV) ? symRects(c1, r1, c2, r2) : [[c1, r1, c2, r2]];
+  for (let [x1, y1, x2, y2] of rects) {
+    x1 = Math.max(0, x1); y1 = Math.max(0, y1);
+    x2 = Math.min(cols - 1, x2); y2 = Math.min(rows - 1, y2);
+    if (x1 > x2 || y1 > y2) continue;
+    const mask = selectionMask;
+    for (let r = y1; r <= y2; r++) {
+      const row = cells[r];
+      if (!mask) { row.fill(value, x1, x2 + 1); continue; }
+      const m = mask[r];
+      if (!m) continue;
+      for (let c = x1; c <= x2; c++) if (m[c]) row[c] = value;
+    }
+    markDirty(x1, y1, x2, y2);
   }
 }
 // 下描き（ガイドの枠・図形の予告）用：四角 (c1,r1)-(c2,r2) と、その鏡写しの四角
@@ -525,9 +601,7 @@ document.getElementById('btn-sym-v').addEventListener('click', () => setSymmetry
 
 function paintBrush(col, row, value) {
   const b = brushRect(col, row);
-  for (let r = b.r1; r <= b.r2; r++) {
-    for (let c = b.c1; c <= b.c2; c++) setCell(r, c, value);
-  }
+  fillCellRect(b.c1, b.r1, b.c2, b.r2, value);
 }
 
 function interpolateCells(c0, r0, c1, r1) {
@@ -594,7 +668,9 @@ function applyToolLine(fromCol, fromRow, toCol, toRow, bend = 0) {
   for (const {col, row} of points) {
     applyToolSingle(col, row);
   }
-  drawCells();
+  // ペン・消しゴムは塗った所だけを描き直す（塗り潰しなどは全体を描き直す）
+  if (currentTool === 'pen' || currentTool === 'erase') drawPaintedCells();
+  else drawCells();
 }
 
 function brushColRange(col) {
@@ -610,15 +686,17 @@ function brushRowRange(row) {
 // 違う色にぶつかったところで止めるため、描き始めが空白なら「線にぶつかるまで」、
 // 色の上から描き始めたなら「その色が続く範囲だけ」を塗る（色の上からでも描ける）。
 // 描画サイズが2以上のときは、太さの範囲の各マスを、描き始めた行（列）の同じ位置のマスと比べる。
+// snap は太さの範囲（縦なら列 c1〜c2、横なら行 r1〜r2）だけを写したもの（キャンバス全体を写すと重いため）。
+// 縦：snap[r][c - c1]、横：snap[r - r1][c]
 function snapshotSameInCols(snap, r, startRow, c1, c2) {
-  for (let c = c1; c <= c2; c++) {
-    if ((snap[r][c] || null) !== (snap[startRow][c] || null)) return false;
+  for (let i = 0; i <= c2 - c1; i++) {
+    if ((snap[r][i] || null) !== (snap[startRow][i] || null)) return false;
   }
   return true;
 }
 function snapshotSameInRows(snap, c, startCol, r1, r2) {
-  for (let r = r1; r <= r2; r++) {
-    if ((snap[r][c] || null) !== (snap[r][startCol] || null)) return false;
+  for (let i = 0; i <= r2 - r1; i++) {
+    if ((snap[i][c] || null) !== (snap[i][startCol] || null)) return false;
   }
   return true;
 }
@@ -635,7 +713,7 @@ function paintStyle(col, row, value) {
   if (drawStyle === 'col' && (currentTool === 'pen' || currentTool === 'erase')) {
     const {c1, c2} = brushColRange(col);
     if (detectLine) {
-      const snap = cells.map(r => [...r]);
+      const snap = cells.map(r => r.slice(c1, c2 + 1));
       for (let r = row; r >= 0; r--) {
         if (!snapshotSameInCols(snap, r, row, c1, c2)) break;
         paintRow(r, c1, c2, value);
@@ -650,7 +728,7 @@ function paintStyle(col, row, value) {
   } else if (drawStyle === 'row' && (currentTool === 'pen' || currentTool === 'erase')) {
     const {r1, r2} = brushRowRange(row);
     if (detectLine) {
-      const snap = cells.map(r => [...r]);
+      const snap = cells.slice(r1, r2 + 1).map(r => r.slice());
       for (let c = col; c >= 0; c--) {
         if (!snapshotSameInRows(snap, c, col, r1, r2)) break;
         paintCol(c, r1, r2, value);
@@ -964,19 +1042,30 @@ function drawHeartImagePreview(fill, c1, r1, c2, r2) {
   ctx.setLineDash([]);
 }
 
+// 積むときに塗っておくので、同じマスを2回積まない（積む数はマスの数まで）。
+// マスの位置は1つの数（行×横のマス数＋列）にして、数の配列に積む（大きいキャンバスでも速い）
 function floodFill(startCol, startRow, newColor) {
   if (!isCellEditable(startRow, startCol)) return;
   const target = cells[startRow][startCol];
   if (target === newColor) return;
-  const stack = [[startCol, startRow]];
-  while (stack.length) {
-    const [c, r] = stack.pop();
-    if (c < 0 || c >= cols || r < 0 || r >= rows) continue;
-    if (!isCellEditable(r, c)) continue;
-    if (cells[r][c] !== target) continue;
-    cells[r][c] = newColor;
-    stack.push([c+1,r],[c-1,r],[c,r+1],[c,r-1]);
+  const W = cols, H = rows, mask = selectionMask;
+  const ok = (r, c) => cells[r][c] === target && (!mask || (mask[r] && mask[r][c]));
+  const stack = new Int32Array(W * H);
+  let sp = 0;
+  cells[startRow][startCol] = newColor;
+  stack[sp++] = startRow * W + startCol;
+  let minC = startCol, maxC = startCol, minR = startRow, maxR = startRow;
+  while (sp) {
+    const i = stack[--sp];
+    const r = (i / W) | 0, c = i - r * W;
+    if (c < minC) minC = c; if (c > maxC) maxC = c;
+    if (r < minR) minR = r; if (r > maxR) maxR = r;
+    if (c + 1 < W && ok(r, c + 1)) { cells[r][c + 1] = newColor; stack[sp++] = i + 1; }
+    if (c > 0 && ok(r, c - 1)) { cells[r][c - 1] = newColor; stack[sp++] = i - 1; }
+    if (r + 1 < H && ok(r + 1, c)) { cells[r + 1][c] = newColor; stack[sp++] = i + W; }
+    if (r > 0 && ok(r - 1, c)) { cells[r - 1][c] = newColor; stack[sp++] = i - W; }
   }
+  markDirty(minC, minR, maxC, maxR);
 }
 
 cOv.addEventListener('mousedown', e => {
@@ -1171,7 +1260,7 @@ document.addEventListener('mouseup', e => {
     drawSelectionOverlay(ctx);
     return;
   }
-  if (isPainting) updateLayerThumbnails();
+  if (isPainting) updateLayerThumbnails(true);
   isPainting = false; lastCell = null;
 });
 cOv.addEventListener('mouseleave',() => {
@@ -1507,7 +1596,7 @@ function touchPointerUp(col, row) {
     drawSelectionOverlay(ctx);
     return;
   }
-  if (isPainting) updateLayerThumbnails();
+  if (isPainting) updateLayerThumbnails(true);
   isPainting = false; lastCell = null;
   redrawOverlay(); // 離したらガイドの枠を消す
   statPos.textContent = '—';
@@ -1755,7 +1844,7 @@ const btnRedo = document.getElementById('btn-redo');
 // コマの追加・削除・並べ替えやキャンバスの大きさの変更は全部のコマに関わるので、
 // 全部のコマを記録する（framesSnapshot）。コマが多いと大きくなるので、そのときだけにする
 // offcut（キャンバスを縮めて隠れた所）は書き換えずに作り直すものなので、同じものを指したままでよい
-const copyLayers = list => list.map(l => ({ name: l.name, visible: l.visible, opacity: l.opacity, locked: l.locked, cells: l.cells.map(r => [...r]), offcut: l.offcut || null }));
+const copyLayers = list => list.map(l => ({ name: l.name, visible: l.visible, opacity: l.opacity, locked: l.locked, cells: l.cells.map(r => r.slice()), offcut: l.offcut || null }));
 function layersSnapshot(frameIndex = currentFrame) {
   const isCurrent = frameIndex === currentFrame;
   return {
@@ -1900,8 +1989,10 @@ function drawLayerThumb(canvas, layer) {
   ctx.putImageData(layerImageData(ctx, layer.cells), 0, 0);
 }
 
-function updateLayerThumbnails() {
+// onlyActive: 描き終えたときなど、今のレイヤーしか変わっていないときは、そのレイヤーだけ描き直す
+function updateLayerThumbnails(onlyActive) {
   layers.forEach((layer, i) => {
+    if (onlyActive && i !== activeLayerIndex) return;
     if (layerThumbCanvases[i]) drawLayerThumb(layerThumbCanvases[i], layer);
   });
   if (window.onFrameEdited) window.onFrameEdited(); // コマの一覧の小さな絵も描き直す
@@ -3469,16 +3560,23 @@ function applyColorSelection(col, row) {
 function applyFloodSelection(col, row) {
   if (col < 0 || col >= cols || row < 0 || row >= rows) return;
   const targetColor = cells[row][col];
-  selectionMask = Array.from({length: rows}, () => Array(cols).fill(false));
-  const stack = [[col, row]];
-  while (stack.length) {
-    const [c, r] = stack.pop();
-    if (c < 0 || c >= cols || r < 0 || r >= rows) continue;
-    if (selectionMask[r][c]) continue;
-    if (cells[r][c] !== targetColor) continue;
-    selectionMask[r][c] = true;
-    stack.push([c+1,r],[c-1,r],[c,r+1],[c,r-1]);
+  const mask = Array.from({length: rows}, () => Array(cols).fill(false));
+  // 塗り潰しと同じく、積むときに印を付けて、数の配列に積む
+  const W = cols, H = rows;
+  const ok = (r, c) => !mask[r][c] && cells[r][c] === targetColor;
+  const stack = new Int32Array(W * H);
+  let sp = 0;
+  mask[row][col] = true;
+  stack[sp++] = row * W + col;
+  while (sp) {
+    const i = stack[--sp];
+    const r = (i / W) | 0, c = i - r * W;
+    if (c + 1 < W && ok(r, c + 1)) { mask[r][c + 1] = true; stack[sp++] = i + 1; }
+    if (c > 0 && ok(r, c - 1)) { mask[r][c - 1] = true; stack[sp++] = i - 1; }
+    if (r + 1 < H && ok(r + 1, c)) { mask[r + 1][c] = true; stack[sp++] = i + W; }
+    if (r > 0 && ok(r - 1, c)) { mask[r - 1][c] = true; stack[sp++] = i - W; }
   }
+  selectionMask = mask;
   updateSelectionButtons();
 }
 
