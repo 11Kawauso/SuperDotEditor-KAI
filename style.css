@@ -2724,6 +2724,7 @@ body.dock-open { padding-right: var(--dock); }
   align-content: start;
   overflow-y: auto;
   scrollbar-width: thin;
+  scrollbar-gutter: stable; /* スクロールバーの場所をいつも空けておき、出たときに中身が横にずれないようにする */
   touch-action: pan-y;
 }
 .dock > [data-fold="custom"] > .popout-body > :not(.custom-cats) { flex-shrink: 0; }
@@ -2750,6 +2751,7 @@ body.dock-open { padding-right: var(--dock); }
   align-content: start;
   overflow-y: auto;
   scrollbar-width: thin;
+  scrollbar-gutter: stable; /* カラーと同じく、スクロールバーが出ても中身がずれないように */
   touch-action: pan-y;
 }
 .dock > .dock-layers .layer-actions { flex-shrink: 0; }
