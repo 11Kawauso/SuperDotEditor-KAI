@@ -2501,6 +2501,10 @@ const customCatsBar = document.getElementById('custom-cats');
 let renamingCustomCat = -1; // 名前を変えている途中のカテゴリ
 function buildCustomPalette() {
   saveCustomColors();
+  // 中身を作り直すとスクロールが上へずれるので、今の位置を覚えておいて最後に戻す
+  // （欄の中だけでなく、パネルや切り出した窓がスクロールしているときも）
+  const scrolled = [];
+  for (let el = customCatsBar; el; el = el.parentElement) if (el.scrollTop) scrolled.push([el, el.scrollTop]);
   customCatsBar.innerHTML = '';
   customCats.forEach((cat, k) => customCatsBar.appendChild(buildCustomCatBlock(cat, k)));
   if (customCats.length < CUSTOM_CAT_MAX) {
@@ -2514,6 +2518,7 @@ function buildCustomPalette() {
   trimCustomGrids();
   btnPaletteExport.disabled = !customCats.some(c => c.colors.some(Boolean));
   markSelectedSwatches();
+  scrolled.forEach(([el, top]) => { el.scrollTop = top; });
 }
 function buildCustomCatBlock(cat, k) {
   const block = document.createElement('div');
@@ -3363,6 +3368,7 @@ function applyImportedPalette() {
     deleteMode = false;
     btnDeleteMode.classList.remove('active');
     buildCustomPalette();
+    customCatsBar.scrollTop = 0; // 全部入れ替わったので、先頭から見せる
     showPaletteHint(`${cats.length}つのカテゴリ・${total}色を読み込みました`);
     return;
   }
