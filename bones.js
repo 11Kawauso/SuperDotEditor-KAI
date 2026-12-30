@@ -245,8 +245,8 @@
 
   // ── 操作（SVG の上でのドラッグ） ──
   function svgPoint(e) {
-    const r = svg.getBoundingClientRect();
-    return [(e.clientX - r.left) / r.width * cols, (e.clientY - r.top) / r.height * rows];
+    const r = unflippedRect(svg); // 左右反転して見ている間も正しい位置にする
+    return [(unflipX(e.clientX) - r.left) / r.width * cols, (e.clientY - r.top) / r.height * rows];
   }
   const snapHalf = v => Math.round(v * 2) / 2; // 骨を置く位置は半マス単位にそろえる
 

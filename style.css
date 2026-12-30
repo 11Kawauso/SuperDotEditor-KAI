@@ -550,9 +550,9 @@ body.dock-open .confirm-modal.modal-side { padding-right: calc(var(--dock) + 16p
 .color-rgb { display: flex; flex-direction: column; gap: 6px; margin: -4px 0 14px; }
 .color-rgb-row { display: flex; align-items: center; gap: 8px; }
 .color-rgb-key {
-  width: 12px;
+  width: 36px; /* 「明るさ」が入る幅。R・G・B もそろえる */
   flex-shrink: 0;
-  font-family: ui-monospace, monospace;
+  white-space: nowrap;
   font-size: 12px;
   color: var(--text-muted);
   text-align: center;
@@ -1109,7 +1109,7 @@ body.tetris-stage .ruler-locks { display: none !important; }
 
 /* 色履歴 */
 /* 右のパネルのいちばん上に置いたとき：横に並べ、大きい今の色を左にする */
-.history-slot { padding: 10px 16px; }
+.history-slot { padding: 7px 16px; }
 .color-history.in-dock {
   position: static;
   flex-direction: row-reverse;
@@ -1139,43 +1139,70 @@ body.tetris-stage .ruler-locks { display: none !important; }
 .dot-small  { width: 18px; height: 18px; }
 .dot-medium { width: 22px; height: 22px; }
 .dot-large  { width: 28px; height: 28px; }
-.dot-xl     { width: 34px; height: 34px; }
-
-/* ズームコントロール */
-.zoom-controls {
+/* 今の色の立方体：上の面が光の色、左の面が今の色、右の面が影の色。
+   3つの面は同じ大きさで重ね、それぞれの形に切り抜く（押せるのも見えている面だけになる） */
+.color-cube {
+  position: relative;
+  width: 48px;
+  height: 50px;
+  flex-shrink: 0;
+  filter: drop-shadow(0 1px 2px rgba(0,0,0,0.18));
+}
+.color-cube::before { /* ふち */
+  content: '';
   position: absolute;
-  bottom: 22px;
-  right: 22px;
-  z-index: 8;
+  inset: 0;
+  background: var(--border-strong);
+  clip-path: polygon(50% 0, 100% 20%, 100% 80%, 50% 100%, 0 80%, 0 20%);
+}
+.cube-faces { position: absolute; inset: 2px; }
+.cube-face { position: absolute; inset: 0; cursor: pointer; }
+.cube-light  { clip-path: polygon(50% 0, 100% 20%, 50% 40%, 0 20%); }
+.cube-base   { clip-path: polygon(0 20%, 50% 40%, 50% 100%, 0 80%); }
+.cube-shadow { clip-path: polygon(50% 40%, 100% 20%, 100% 80%, 50% 100%); }
+.cube-face:hover { filter: brightness(1.06); }
+/* 今使っている面の印（色は面の明るさに合わせて script.js が決める） */
+.cube-face.active::after {
+  content: '';
+  position: absolute;
+  width: 6px;
+  height: 6px;
+  margin: -3px 0 0 -3px;
+  border-radius: 50%;
+  background: var(--mark, #fff);
+}
+.cube-light.active::after  { left: 50%; top: 20%; }
+.cube-base.active::after   { left: 25%; top: 60%; }
+.cube-shadow.active::after { left: 75%; top: 60%; }
+.tablet-ui .color-cube { width: 60px; height: 62px; }
+
+/* 見え方のボタン（絵だけを見る・左右反転・拡大縮小・全体表示）。左の道具バーの下側に縦に並べる */
+.zoom-controls {
   display: flex;
-  flex-direction: column; /* 縦に並べる */
-  gap: 4px;
+  flex-direction: column;
+  gap: 2px;
   align-items: center;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 20px;
-  padding: 8px 4px;
+  flex-shrink: 0;
   font-size: 12px;
-  box-shadow: 0 2px 8px rgba(0,0,0,0.08);
 }
 .zoom-controls button {
   border: none;
   background: none;
-  width: 22px;
-  height: 22px;
+  width: 26px;
+  height: 24px;
+  min-width: 0;
   padding: 0;
   font-size: 16px;
-  border-radius: 50%;
+  border-radius: 7px;
   display: flex;
   align-items: center;
   justify-content: center;
 }
+.zoom-controls button:hover { background: var(--bg); }
 .zoom-controls #zoom-label {
-  width: auto;
-  min-width: 40px;
-  padding: 0 2px;
-  border-radius: 11px;
-  font-size: 12px;
+  width: 38px;
+  font-size: 11px;
+  letter-spacing: -0.02em;
   color: var(--text-muted);
 }
 
@@ -1913,12 +1940,62 @@ body.art-preview .canvas-area { scrollbar-width: none; }
 body.art-preview .canvas-area::-webkit-scrollbar { display: none; }
 /* 押している👁ボタンだけは残す（離したことが分かるように） */
 body.art-preview #btn-art-preview { visibility: visible !important; }
-#btn-art-preview.active {
+#btn-art-preview.active,
+#btn-flip-view.active {
   background: var(--accent);
   color: #fff;
   border-color: var(--accent);
 }
-#btn-art-preview { touch-action: none; }
+#btn-art-preview, #btn-flip-view { touch-action: none; }
+
+/* 拡大縮小の枠（移動ツール）。枠そのものは押せず、角と辺のつまみだけをつかめる */
+.scale-frame {
+  position: absolute;
+  z-index: 3;
+  pointer-events: none;
+  outline: 1px dashed #0084ff;
+  box-shadow: 0 0 0 1px rgba(255,255,255,0.7);
+}
+.scale-handle {
+  position: absolute;
+  width: 11px;
+  height: 11px;
+  margin: -6px 0 0 -6px;
+  background: #fff;
+  border: 1.5px solid #0084ff;
+  border-radius: 2px;
+  pointer-events: auto;
+  touch-action: none;
+}
+.scale-handle::before { content: ''; position: absolute; inset: -5px; } /* つかめる範囲を少し広げる */
+/* 角と辺の少し外側に置き、小さい絵でも中身が隠れないようにする */
+.scale-handle[data-dir*="n"] { top: -5px; }
+.scale-handle[data-dir*="s"] { top: calc(100% + 5px); }
+.scale-handle[data-dir*="w"] { left: -5px; }
+.scale-handle[data-dir*="e"] { left: calc(100% + 5px); }
+.scale-handle[data-dir="n"], .scale-handle[data-dir="s"] { left: 50%; cursor: ns-resize; }
+.scale-handle[data-dir="w"], .scale-handle[data-dir="e"] { top: 50%; cursor: ew-resize; }
+.scale-handle[data-dir="nw"], .scale-handle[data-dir="se"] { cursor: nwse-resize; }
+.scale-handle[data-dir="ne"], .scale-handle[data-dir="sw"] { cursor: nesw-resize; }
+body.canvas-flipped .scale-handle[data-dir="nw"], body.canvas-flipped .scale-handle[data-dir="se"] { cursor: nesw-resize; }
+body.canvas-flipped .scale-handle[data-dir="ne"], body.canvas-flipped .scale-handle[data-dir="sw"] { cursor: nwse-resize; }
+.scale-frame.narrow .scale-handle[data-dir="n"], .scale-frame.narrow .scale-handle[data-dir="s"],
+.scale-frame.short .scale-handle[data-dir="w"], .scale-frame.short .scale-handle[data-dir="e"] { display: none; }
+@media (pointer: coarse) { /* 指でもつかめるように */
+  .scale-handle { width: 15px; height: 15px; margin: -8px 0 0 -8px; }
+  .scale-handle::before { inset: -11px; }
+}
+body.art-preview .scale-frame,
+body.tetris-playing .scale-frame,
+body.tetris-stage .scale-frame { display: none !important; }
+.scale-size { display: inline-flex; align-items: center; gap: 4px; }
+.scale-size .size-input { width: 48px; }
+.scale-ratio-label { display: flex; }
+
+/* 左右反転して見る（Fキー・ボタンを押している間）：キャンバスエリア全体を、真ん中を軸に鏡写しにする */
+body.canvas-flipped .canvas-area { transform: scaleX(-1); }
+body.canvas-flipped .aspect-tag { transform: scaleX(-1); } /* 比率の文字だけは読めるように戻す */
+body.canvas-flipped .mini-scroll-x { visibility: hidden; } /* 向きが逆になるので、その間はしまう */
 
 .artwork-chip #artwork-chip-name {
   overflow: hidden;
@@ -2023,7 +2100,7 @@ a.menu-item:hover { background: var(--bg); }
 
 
 /* ── テトリス ── */
-/* 右下のズーム欄にある開始ボタン */
+/* 道具バーの下側にある開始ボタン */
 .zoom-controls .tetris-start-btn svg { display: block; }
 
 /* 盤面は1マス=1ピクセルのキャンバス2枚（積もったブロック・落下中のブロック）を
@@ -2572,7 +2649,6 @@ header > .optbar {
   position: relative;
 }
 .canvas-stage { grid-area: stage; }
-.zoom-controls { right: 14px; bottom: 14px; }
 .color-history { left: 12px; bottom: 14px; }
 
 /* キャンバスのスクロールバーは、場所を取らない細いものを重ねて出す（動きは layout.js） */
@@ -2642,6 +2718,28 @@ body.art-preview .mini-scroll { display: none; }
 }
 .rail-sep { width: 22px; height: 1px; background: var(--border); margin: 4px 0; flex-shrink: 0; }
 .rail-spacer { flex: 1; }
+/* 高さが足りないときと、ボタンの大きいタブレットでは、見え方のボタンを2列に並べる */
+.tablet-ui .tool-rail .zoom-controls {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2px;
+}
+.tablet-ui .zoom-controls button { width: 28px; height: 30px; }
+.tablet-ui .zoom-controls #zoom-label { width: auto; grid-column: 1 / -1; }
+.tablet-ui .zoom-controls #btn-zoom-out { order: 1; }
+.tablet-ui .zoom-controls #btn-zoom-in { order: 2; }
+.tablet-ui .zoom-controls #zoom-label { order: 3; }
+.tablet-ui .zoom-controls #btn-zoom-fit { order: 4; }
+.tablet-ui .zoom-controls #btn-tetris { order: 5; }
+@media (min-width: 641px) and (max-height: 670px) { /* アニメーションの一覧を出しても入る高さ */
+  .tool-rail .zoom-controls { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; }
+  .zoom-controls button { width: 19px; height: 22px; font-size: 14px; }
+  .zoom-controls #zoom-label { width: auto; grid-column: 1 / -1; order: 3; }
+  .zoom-controls #btn-zoom-out { order: 1; }
+  .zoom-controls #btn-zoom-in { order: 2; }
+  .zoom-controls #btn-zoom-fit { order: 4; }
+  .zoom-controls #btn-tetris { order: 5; }
+}
 .rail-item { position: relative; display: flex; }
 .tablet-only { display: none; }
 .tablet-ui .tablet-only { display: inline-flex; }
@@ -2876,6 +2974,15 @@ header .sheet-tab:hover .sheet-tab-x { background: var(--border); color: var(--t
   border-radius: 12px;
 }
 .tablet-ui .tool-rail .shape-menu-btn img { width: 25px; height: 25px; }
+/* 高さの低い画面（横向きの iPad など）では、道具のボタンを少し詰めて、下側の見え方のボタンまで入るようにする */
+@media (min-width: 641px) and (max-height: 730px) {
+  .tablet-ui .tool-rail { gap: 2px; padding: 4px 0; }
+  .tablet-ui .tool-rail .rail-btn { width: 40px; height: 38px; }
+  .tablet-ui .tool-rail .zoom-controls button { height: 26px; }
+}
+@media (min-width: 641px) and (max-height: 695px) {
+  .tablet-ui .tool-rail .rail-btn { height: 33px; font-size: 19px; }
+}
 .tablet-ui .menubar,
 .tablet-ui .header-actions { height: 40px; }
 .tablet-ui .optbar { height: 42px; }
@@ -3065,7 +3172,26 @@ header .sheet-tab:hover .sheet-tab-x { background: var(--border); color: var(--t
   .sheet { top: 8px; left: 8px; right: 8px; width: auto; max-width: none; max-height: calc(100% - 16px); }
   .sheet-header { cursor: default; touch-action: auto; }
   .color-history { left: 8px; bottom: 10px; }
-  .zoom-controls { right: 8px; bottom: 10px; }
+  /* 道具バーは下に横並びなので、見え方のボタンはその上（キャンバスの右下）に縦に浮かべる。
+     道具バー自体は重なりの順を作らず、設定の小窓より奥・図形などの小窓は手前になるようにする */
+  .tool-rail, .tablet-ui .tool-rail { z-index: auto; }
+  .rail-popover { z-index: 35; }
+  .tool-rail .zoom-controls,
+  .tablet-ui .tool-rail .zoom-controls {
+    position: absolute;
+    right: 8px;
+    bottom: calc(100% + 10px);
+    z-index: 8;
+    display: flex;
+    gap: 4px;
+    padding: 8px 4px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 20px;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.08);
+  }
+  .tool-rail .zoom-controls button { width: 26px; height: 26px; order: 0; }
+  .tool-rail .zoom-controls #zoom-label { width: 40px; order: 0; }
   .confirm-modal.modal-side,
   body.dock-open .confirm-modal.modal-side { justify-content: center; padding-right: 0; }
 }

@@ -24,7 +24,7 @@
   // playing: 再生中の切り替え（レイヤーの一覧は止めたときにまとめて描き直す）
   function switchFrame(i, playing = false) {
     if (i === currentFrame || i < 0 || i >= frames.length) return;
-    if (isPainting || moveDrag) return;
+    if (isPainting || moveDrag || scaleDrag) return;
     frames[currentFrame].active = activeLayerIndex;
     currentFrame = i;
     layers = frames[i].layers;
@@ -165,7 +165,7 @@
   }
   function startPlayback() {
     if (frames.length <= 1 || playTimer) return;
-    if (isPainting || moveDrag) return;
+    if (isPainting || moveDrag || scaleDrag) return;
     scheduleNextFrame();
     btnPlay.textContent = '■';
     btnPlay.title = '止める';

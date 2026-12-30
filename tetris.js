@@ -1215,7 +1215,7 @@
     const { status, block } = await saveArtAsBlock();
     if (status === 'ok') {
       showToast(`PEPORISのカスタムブロック「${block.name}」（${block.w}×${block.h}）として保存しました。`
-        + '右下のブロックのボタンから遊べます');
+        + '道具バーの下（スマホではキャンバスの右下）のブロックのボタンから遊べます');
     } else if (status === 'full') {
       showToast(`PEPORISのカスタムブロックは${MAX_CUSTOM_BLOCKS}個までです。PEPORISのメニューの BLOCKS で、いらないブロックを削除してください`, true);
     } else if (status === 'empty') {

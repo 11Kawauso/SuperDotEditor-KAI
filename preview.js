@@ -6,7 +6,7 @@
 // ダブルクリックで全体表示に戻る。見出しのボタンは「全体」→「×1」→「×2」→「×4」の切り替えで、
 // 自由に拡大したときは今の倍率（×2.5 など。1ドット＝画面の何ピクセルか）を表示し、押すと全体に戻る。
 // ×1 は1ドット＝画面の1ピクセルで、ゲームなどで実際に表示される大きさの確認に使う。
-// 窓の位置・大きさ・倍率・出しているかは、このブラウザに覚えておく。
+// 窓の位置・大きさ・倍率・絵を動かした位置・出しているかは、このブラウザに覚えておく。
 // script.js の後に読み込むこと（drawCells・cMain・cols・rows などを使う）。
 (() => {
   const win = document.getElementById('preview-window');
@@ -20,25 +20,27 @@
   const PRESETS = [1, 2, 4];
 
   // mode: 'fit'（窓に合わせる）か、1ドットの大きさ（画面のCSSピクセル。小数もある）
-  let state = { open: false, mode: 'fit', x: null, y: null, w: 220, h: 220 };
+  // center: 窓のまん中に来ている絵の上の点（マス。窓の大きさが変わっても同じ所を見せる）。真ん中のままなら null
+  let state = { open: false, mode: 'fit', center: null, x: null, y: null, w: 220, h: 220 };
   try { state = { ...state, ...JSON.parse(localStorage.getItem(KEY)) }; } catch (err) { /* 読めなければ初期値 */ }
   if (state.mode !== 'fit' && !(Number.isFinite(state.mode) && state.mode > 0)) state.mode = 'fit';
+  if (!state.center || ![state.center.x, state.center.y].every(Number.isFinite)) state.center = null;
+  if (![state.x, state.y].every(Number.isFinite)) state.x = state.y = null;
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (err) { /* 覚えられなくても使える */ } };
 
   // 今の見え方（キャンバスの実際のピクセル単位）。s: 1ドットの大きさ、ox, oy: 絵の左上の位置。render が毎回入れ直す
   let view = { s: 1, ox: 0, oy: 0 };
   let zoomRaw = 1;        // ホイールやピンチで少しずつ変わる倍率（表示はこれを整数に丸めて、ドットの大きさをそろえる）
-  let centerNext = true;  // 次に描くとき、絵を真ん中に置く
+  let centerNext = true;  // 次に描くとき、絵を真ん中（動かした位置を覚えていれば、その位置）に置く
   const dpr = () => window.devicePixelRatio || 1;
 
-  // 画面からはみ出さないように置く
-  function layout() {
+  // 画面からはみ出さないように置く。画面が狭くて寄せただけのときは、覚えている位置は変えない。
+  // keep: 今見えている位置と大きさを、覚える位置にする（自分で動かしたとき・大きさを変えたとき）
+  function layout(keep = false) {
     if (state.x === null) { state.x = window.innerWidth - state.w - 300; state.y = 120; } // 初めては右のパネルの左あたり
-    state.w = Math.round(Math.max(MIN_W, Math.min(window.innerWidth - 16, state.w)));
-    state.h = Math.round(Math.max(HEADER_H + MIN_BODY_H, Math.min(window.innerHeight - 16, state.h)));
-    state.x = Math.round(Math.max(0, Math.min(window.innerWidth - state.w, state.x)));
-    state.y = Math.round(Math.max(0, Math.min(window.innerHeight - state.h, state.y)));
-    Object.assign(win.style, { left: state.x + 'px', top: state.y + 'px', width: state.w + 'px', height: state.h + 'px' });
+    const g = fitWindowGeom(state, MIN_W, HEADER_H + MIN_BODY_H);
+    if (keep) Object.assign(state, g);
+    Object.assign(win.style, { left: g.x + 'px', top: g.y + 'px', width: g.w + 'px', height: g.h + 'px' });
     render();
   }
 
@@ -85,6 +87,7 @@
     stopZoomAnim();
     state.mode = mode;
     if (mode !== 'fit') zoomRaw = mode * dpr();
+    state.center = null; // 真ん中に置き直す
     centerNext = true;
     save();
     render();
@@ -104,8 +107,14 @@
     const s = roundScale(zoomRaw);
     view = { s, ox: tx - (cx - base.ox) * (s / base.s), oy: ty - (cy - base.oy) * (s / base.s) };
     state.mode = s / dpr(); // 全体表示に戻すのは、ダブルクリックか見出しのボタンで
+    rememberCenter();
     save();
     render();
+  }
+
+  // 今の見え方から、窓のまん中に来ている絵の上の点を覚える
+  function rememberCenter() {
+    state.center = { x: (cv.width / 2 - view.ox) / view.s, y: (cv.height / 2 - view.oy) / view.s };
   }
 
   // ── ホイールでの拡大縮小を、なめらかに ──
@@ -136,6 +145,7 @@
 
   // ── 描く ──
   // キャンバス（canvas-main）にはもう重ねた絵が描いてあるので、それを写す
+  let drawnCols = 0, drawnRows = 0; // 前に描いたときのキャンバスの大きさ
   let checker = null;
   function checkerPattern(ctx) {
     if (!checker) {
@@ -156,6 +166,8 @@
       cv.width = Math.round(bw * dpr());
       cv.height = Math.round(bh * dpr());
     }
+    // キャンバスの大きさが変わったら（別の作品を開いたときなど）、覚えている位置に置き直す
+    if (cols !== drawnCols || rows !== drawnRows) { drawnCols = cols; drawnRows = rows; centerNext = true; }
     if (state.mode === 'fit') {
       const s = fitScale();
       zoomRaw = s;
@@ -163,7 +175,14 @@
     } else {
       if (centerNext) zoomRaw = state.mode * dpr();
       const s = roundScale(zoomRaw);
-      if (centerNext) view = { s, ox: (cv.width - cols * s) / 2, oy: (cv.height - rows * s) / 2 };
+      if (centerNext) {
+        const at = c => ({ s, ox: cv.width / 2 - c.x * s, oy: cv.height / 2 - c.y * s });
+        view = at(state.center || { x: cols / 2, y: rows / 2 });
+        // 小さいキャンバスに変わって、絵がまったく見えなくなるなら真ん中に置く
+        if (view.ox >= cv.width || view.oy >= cv.height || view.ox + cols * s <= 0 || view.oy + rows * s <= 0) {
+          view = at({ x: cols / 2, y: rows / 2 });
+        }
+      }
       else view.s = s;
     }
     centerNext = false;
@@ -223,6 +242,7 @@
       // 全体表示のまま動かしたら、その大きさのまま自由に動かせる表示にする
       if (state.mode === 'fit') { state.mode = view.s / dpr(); zoomRaw = view.s; }
     }
+    if (mode !== 'pan') layout(true); // 今見えている位置・大きさから動かす
     gesture = { mode, px: clientX, py: clientY, x: state.x, y: state.y, w: state.w, h: state.h, ox: view.ox, oy: view.oy };
   }
   function pinchCenter() {
@@ -259,13 +279,14 @@
       const k = cv.width / (body.clientWidth || 1);
       view.ox = g.ox + dx * k;
       view.oy = g.oy + dy * k;
+      rememberCenter();
       render();
     } else if (g.mode === 'resize') {
       state.w = g.w + dx; state.h = g.h + dy;
-      layout();
+      layout(true);
     } else if (g.mode === 'move') {
       state.x = g.x + dx; state.y = g.y + dy;
-      layout();
+      layout(true);
     }
   });
 

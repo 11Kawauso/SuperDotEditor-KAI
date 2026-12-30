@@ -257,6 +257,7 @@
     style: $('draw-style-section'),
     symmetry: $('opt-symmetry'), // 左右対称・上下対称（ペン・消しゴム・塗り潰し・図形）
     move: $('move-target-section'),
+    scale: $('opt-scale'), // 拡大縮小（移動ツール）
     bone: $('opt-bone'),
     select: $('opt-select'),
   };
@@ -266,7 +267,7 @@
   const HINTS = {
     fill: 'つながった同じ色の範囲を、今の色で塗ります',
     pick: '押したマスの色を、今の色にします',
-    move: '選択範囲があれば、その中だけを動かします。矢印キーでも動かせます',
+    move: '選択範囲があれば、その中だけを動かします。枠の四角をドラッグすると拡大縮小できます',
     shape: 'キャンバスをドラッグして描きます',
     bone: '骨の一覧とポーズは、右のパネルに出ます',
     range: 'キャンバスをドラッグして選びます',
@@ -284,6 +285,7 @@
     show(optGroups.style, !selecting && drawing);
     show(optGroups.symmetry, !selecting && (drawing || tool === 'fill' || tool === 'shape'));
     show(optGroups.move, !selecting && tool === 'move');
+    show(optGroups.scale, !selecting && tool === 'move');
     show(optGroups.bone, !selecting && tool === 'bone');
     show(optGroups.select, selecting || !!selectionMask || !!clipboard);
     // 出している欄のうち先頭のものは、左の区切り線を付けない

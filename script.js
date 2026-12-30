@@ -65,6 +65,8 @@ let floating = null;        // 移動ツールで動かしている最中の選�
 let linkedLayers = new Set(); // 描画中のレイヤーといっしょに動かすレイヤー（「いっしょに動かすレイヤー」参照）
 let layerLongPressAt = 0;     // レイヤーの一覧を長押しした時刻（直後のクリックで切り替えないように）
 let moveDrag = null;        // 移動ツールのドラッグ状態
+let scaleDrag = null;       // 拡大縮小のつまみをドラッグしている途中の状態（「拡大縮小」参照）
+let scaleFramePending = false, scaleFrameShown = false; // 拡大縮小の枠：次の描き直しを待っているか、出しているか
 let clipboard = null;       // コピー／切り取りした内容
 let shapeType = 'circle'; // 'line', 'circle', 'rect', 'diamond', 'heart'
 let shapeFill = true;
@@ -399,6 +401,7 @@ function drawBg() {
 // keepActive: 今のレイヤーの絵を作り直さない（drawPaintedCells で塗った所だけ直したとき）
 function drawCells(keepActive) {
   if (!keepActive) paintDirty = null;
+  scheduleScaleFrame();
   const px = cellPx();
   const ctx = cMain.getContext('2d');
   ctx.clearRect(0, 0, cMain.width, cMain.height);
@@ -428,6 +431,7 @@ function updateGridOverlay() {
   // 1マスの表示サイズやマス数が変わったので、定規と列・行の強調も合わせる
   updateLineHighlights();
   updateCenterLines();
+  scheduleScaleFrame();
   if (window.aspectGuideReady) updateAspectGuide(); // マス数が変わると範囲も変わる（準備ができてから）
 }
 
@@ -529,10 +533,24 @@ function drawOverlayCell(col, row) {
 }
 
 // ── イベント：キャンバス ───────────────────────────────
+// 左右反転して表示している間（「左右反転して見る」参照）は、キャンバスエリア全体が真ん中を軸に鏡写しになっている。
+// 画面の横の位置を、反転していないときの位置に直す
+let canvasFlipped = false;
+function unflipX(clientX) {
+  if (!canvasFlipped) return clientX;
+  const r = canvasArea.getBoundingClientRect();
+  return r.left + r.right - clientX;
+}
+// 反転していないときの、画面の上での四角
+function unflippedRect(el) {
+  const r = el.getBoundingClientRect();
+  if (!canvasFlipped) return r;
+  return { left: unflipX(r.right), right: unflipX(r.left), top: r.top, bottom: r.bottom, width: r.width, height: r.height };
+}
 function getCell(e) {
   const px = cellPx();
-  const rect = cOv.getBoundingClientRect();
-  const x = (e.clientX - rect.left) / zoom;
+  const rect = unflippedRect(cOv);
+  const x = (unflipX(e.clientX) - rect.left) / zoom;
   const y = (e.clientY - rect.top)  / zoom;
   return { col: Math.floor(x / px), row: Math.floor(y / px) };
 }
@@ -1392,7 +1410,7 @@ function updateMouseLoupe(e) {
   if (!started || !picking) { hidePickLoupe(); return; }
   const { col, row } = getCell(e);
   showPickLoupe(e.clientX, e.clientY, (dx, dy) => {
-    const r = row + dy, c = col + dx;
+    const r = row + dy, c = col + (canvasFlipped ? -dx : dx);
     if (r < 0 || c < 0 || r >= rows || c >= cols) return undefined;
     return compositeAt(r, c);
   });
@@ -1411,7 +1429,8 @@ let pinchContentX = 0, pinchContentY = 0;
 
 // ピンチに使うタッチ。Pencil で描くモードでは指だけを数える（Pencil と手のひらでピンチにしない）
 function pinchTouches(e) {
-  const all = [...e.touches];
+  // 押している間だけ働くボタン（👁・左右反転）を押さえている指は数えない
+  const all = [...e.touches].filter(t => !(t.target.closest && t.target.closest('.zoom-controls')));
   return fingersDraw() ? all : all.filter(t => !isStylus(t));
 }
 
@@ -1484,7 +1503,7 @@ function showTouchPick(clientX, clientY) {
   showTouchGuide(col, row);
   // 拡大鏡は指で隠れないよう、マウスのときより離して出す
   showPickLoupe(clientX, clientY, (dx, dy) => {
-    const r = row + dy, c = col + dx;
+    const r = row + dy, c = col + (canvasFlipped ? -dx : dx);
     if (r < 0 || c < 0 || r >= rows || c >= cols) return undefined;
     return compositeAt(r, c);
   }, LOUPE_GAP_TOUCH);
@@ -1776,6 +1795,7 @@ pinchArea.addEventListener('touchstart', e => {
   e.preventDefault(); // ブラウザによるページ全体の拡大縮小を止める
   if (penTouchId !== null) return; // Pencil で描いている最中は拡大縮小しない
   if (!isPinching) {
+    endScaleDrag(); // つまみを動かしている途中なら、その大きさで終える
     if (fingersDraw()) cancelSingleTouchGesture(); // Pencilモードの指は描いていないので取り消す物がない
     cancelRulerDrag(); // 定規の上でピンチを始めたときに、1本目で選んだ強調を取り消す
   }
@@ -1783,8 +1803,8 @@ pinchArea.addEventListener('touchstart', e => {
   pinchStartDist = getTouchDist(touches) || 1;
   pinchStartZoom = zoom;
   const ctr = getTouchCenter(touches);
-  const wrapRect = wrap.getBoundingClientRect();
-  pinchContentX = (ctr.x - wrapRect.left) / pinchStartZoom;
+  const wrapRect = unflippedRect(wrap);
+  pinchContentX = (unflipX(ctr.x) - wrapRect.left) / pinchStartZoom;
   pinchContentY = (ctr.y - wrapRect.top) / pinchStartZoom;
 }, {passive: false});
 
@@ -1804,8 +1824,8 @@ pinchArea.addEventListener('touchmove', e => {
   // 比率計算ではなく、実際にレイアウトされたwrapの位置を測定して補正する
   // （マウスホイールズームと同じ方式。詳細はそちらのコメント参照）。
   const ctr = getTouchCenter(touches);
-  const wrapRectNow = wrap.getBoundingClientRect();
-  const desiredLeft = ctr.x - pinchContentX * zoom;
+  const wrapRectNow = unflippedRect(wrap);
+  const desiredLeft = unflipX(ctr.x) - pinchContentX * zoom;
   const desiredTop = ctr.y - pinchContentY * zoom;
   canvasArea.scrollLeft += wrapRectNow.left - desiredLeft;
   canvasArea.scrollTop  += wrapRectNow.top - desiredTop;
@@ -1928,13 +1948,13 @@ function restoreSnapshot(snap) {
   markChanged();
 }
 function undo() {
-  if (!history.length || isPainting || moveDrag) return;
+  if (!history.length || isPainting || moveDrag || scaleDrag) return;
   const snap = history.pop();
   redoStack.push(snapshotLike(snap));
   restoreSnapshot(snap);
 }
 function redo() {
-  if (!redoStack.length || isPainting || moveDrag) return;
+  if (!redoStack.length || isPainting || moveDrag || scaleDrag) return;
   const snap = redoStack.pop();
   history.push(snapshotLike(snap));
   restoreSnapshot(snap);
@@ -1999,6 +2019,7 @@ function updateLayerThumbnails(onlyActive) {
 }
 
 function updateLayerPanel() {
+  scheduleScaleFrame(); // 対象のレイヤーやロックが変わった
   if (!layerListEl) return;
   layerListEl.innerHTML = '';
   layerThumbCanvases = new Array(layers.length);
@@ -2321,13 +2342,20 @@ btnLayerLock.addEventListener('click', () => {
 });
 
 // ── レイヤーの反転 ────────────────────────────────────
+// キャンバスの中心ではなく、そのレイヤーに描かれている範囲の中心で反転する（絵の場所は動かない）
 function flipLayer(direction) {
   if (!started || activeLayerLocked()) return;
-  pushHistory();
   const layer = layers[activeLayerIndex];
-  layer.cells = direction === 'h'
-    ? layer.cells.map(row => [...row].reverse())
-    : [...layer.cells].reverse().map(row => [...row]);
+  const b = selectionBounds(layer.cells); // 描かれているマスを囲む四角
+  if (!b) return; // 何も描いていない
+  pushHistory();
+  const src = layer.cells;
+  layer.cells = src.map(row => [...row]);
+  for (let r = b.y; r < b.y + b.h; r++) {
+    for (let c = b.x; c < b.x + b.w; c++) {
+      layer.cells[r][c] = direction === 'h' ? src[r][2 * b.x + b.w - 1 - c] : src[2 * b.y + b.h - 1 - r][c];
+    }
+  }
   syncActiveCells();
   drawCells();
   updateLayerThumbnails();
@@ -2355,11 +2383,12 @@ function buildPalette() {
 }
 const COLOR_HISTORY_SIZE = 5;
 const colorHistoryList = Array(COLOR_HISTORY_SIZE).fill(null);
-const colorDots = Array.from({length: COLOR_HISTORY_SIZE}, (_, i) => document.getElementById('dot-' + i));
+// 履歴の先頭（今の色）は立方体で出すので、丸は1つ前の色から
+const colorDots = Array.from({length: COLOR_HISTORY_SIZE - 1}, (_, i) => document.getElementById('dot-' + (i + 1)));
 
 function updateColorDots() {
   colorDots.forEach((dot, i) => {
-    const c = colorHistoryList[i];
+    const c = colorHistoryList[i + 1];
     dot.style.background = c || 'transparent';
     dot.style.visibility = c ? 'visible' : 'hidden';
   });
@@ -2380,17 +2409,112 @@ function pushColorHistory(hex) {
 
 colorDots.forEach((dot, i) => {
   dot.addEventListener('click', () => {
-    // 一番大きい丸（今の色）は、押すとカラーピッカーで色を選べる
-    if (i === 0) { openColorPicker('current', -1, currentColor); return; }
-    if (colorHistoryList[i]) setColor(colorHistoryList[i]);
+    if (colorHistoryList[i + 1]) setColor(colorHistoryList[i + 1]);
   });
 });
 
-function setColor(hex) {
+// ── 光の色と影の色 ──
+// 元の色から、光が当たった所の色と影の色を作る。明るさだけを変えると濁って見えるので、
+// ドット絵でよく使われるやり方に合わせ、光は黄色のほうへ、影は青紫のほうへ色合いも少し寄せる。
+// 人の目に見える明るさに合わせて動かせる OKLCH（明るさ L・鮮やかさ C・色合い h）で計算する。
+function hexToOklch(hex) {
+  const [r, g, b] = [1, 3, 5].map(i => {
+    const v = parseInt(hex.slice(i, i + 2), 16) / 255;
+    return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  });
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+  const A = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s;
+  const B = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s;
+  return {
+    L: 0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
+    C: Math.hypot(A, B),
+    h: (Math.atan2(B, A) * 180 / Math.PI + 360) % 360,
+  };
+}
+function oklchToHex(L, C, h) {
+  const rgbOf = c => {
+    const A = c * Math.cos(h * Math.PI / 180), B = c * Math.sin(h * Math.PI / 180);
+    const l = (L + 0.3963377774 * A + 0.2158037573 * B) ** 3;
+    const m = (L - 0.1055613458 * A - 0.0638541728 * B) ** 3;
+    const s = (L - 0.0894841775 * A - 1.2914855480 * B) ** 3;
+    return [
+      4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+      -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+      -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s,
+    ];
+  };
+  const fits = c => rgbOf(c).every(v => v >= -0.0001 && v <= 1.0001);
+  // 画面で出せない鮮やかさになったら、明るさと色合いは変えずに、出せる所まで鮮やかさを落とす
+  if (!fits(C)) {
+    let lo = 0, hi = C;
+    for (let i = 0; i < 16; i++) { const mid = (lo + hi) / 2; if (fits(mid)) lo = mid; else hi = mid; }
+    C = lo;
+  }
+  return '#' + rgbOf(C).map(v => {
+    const u = Math.max(0, Math.min(1, v));
+    const e = u <= 0.0031308 ? u * 12.92 : 1.055 * u ** (1 / 2.4) - 0.055;
+    return Math.round(e * 255).toString(16).padStart(2, '0');
+  }).join('');
+}
+const LIGHT_HUE = 105, SHADOW_HUE = 280; // 寄せる先の色合い（黄・青紫）
+function shadeColors(hex) {
+  const { L, C, h } = hexToOklch(hex);
+  // 色味のない灰色は、灰色のまま明るさだけを変える
+  const gray = C < 0.02;
+  // 光：近いほうの回り方で黄色へ
+  const toLight = ((LIGHT_HUE - h + 540) % 360) - 180;
+  const lightH = h + Math.sign(toLight) * Math.min(15, Math.abs(toLight));
+  // 影：緑・青は青のほうから、黄・だいだい・赤・ピンクは赤のほうから回して青紫へ（黄色の影が緑にならないように）
+  const forward = h >= 120 && h < SHADOW_HUE;
+  const toShadow = forward ? SHADOW_HUE - h : (h - SHADOW_HUE + 360) % 360;
+  const shadowH = h + (forward ? 1 : -1) * Math.min(12, toShadow);
+  return {
+    // 真っ黒に近い色は少し明るくしただけでは見分けられないので、光の明るさに下限を付ける
+    light: oklchToHex(Math.max(0.36, L + Math.min(0.17, (1 - L) * 0.57)), gray ? C : C * 0.85, gray ? h : lightH),
+    shadow: oklchToHex(L - Math.min(0.22, L * 0.32), gray ? C : C * 0.95, gray ? h : shadowH),
+  };
+}
+
+// ── 今の色の立方体 ──
+// 左の面が元の色、上の面が光の色、右の面が影の色。押すとその色で描ける。
+// 光や影の色を使っている間も立方体はそのままにして、3つの色を行き来できるようにする
+const cubeFaces = {};
+document.querySelectorAll('#color-cube .cube-face').forEach(el => { cubeFaces[el.dataset.face] = el; });
+let cubeColors = { base: '', light: '', shadow: '' }; // 最初の色は、読み込みの最後の setColor で入る
+let cubeFace = 'base'; // 今使っている面
+function updateColorCube() {
+  const labels = {
+    light: '光の色（上の面）',
+    base: cubeFace === 'base' ? '現在の色（押すとカラーピッカーで色を選べます）' : '元の色（押すとこの色に戻ります）',
+    shadow: '影の色（右の面）',
+  };
+  for (const face in cubeFaces) {
+    const el = cubeFaces[face], c = cubeColors[face];
+    el.style.backgroundColor = c;
+    el.style.setProperty('--mark', hexToOklch(c).L > 0.65 ? '#222' : '#fff');
+    el.classList.toggle('active', face === cubeFace);
+    el.title = `${labels[face]} ${c}`;
+  }
+}
+for (const face in cubeFaces) {
+  cubeFaces[face].addEventListener('click', () => {
+    // 今の色の面をもう一度押すと、カラーピッカーで色を選べる
+    if (face === 'base' && cubeFace === 'base') { openColorPicker('current', -1, currentColor); return; }
+    setColor(cubeColors[face], face);
+  });
+}
+
+// face: 立方体の光・影の面から選んだとき（'light'・'shadow'）。立方体も履歴もそのままにする
+function setColor(hex, face = 'base') {
   currentColor = hex;
+  if (face === 'base' && hex !== cubeColors.base) cubeColors = { base: hex, ...shadeColors(hex) };
+  cubeFace = face;
+  updateColorCube();
   // ほかの色に変わったら、カスタムカラーの「選んでいる枠」は解除する
   if (selectedCustomIndex >= 0 && customColors[selectedCustomIndex] !== hex) selectedCustomIndex = -1;
-  pushColorHistory(hex);
+  if (face === 'base') pushColorHistory(hex);
   document.querySelectorAll('.swatch').forEach(s => {
     s.classList.toggle('selected', s.style.background === hexToRgb(hex) || s.style.background === hex);
   });
@@ -2816,7 +2940,7 @@ function endCustomDrag(e) {
 
 // ── 色選択モーダル（輪っか状のカラーピッカー） ──
 // 外側の輪で色相、内側の四角で鮮やかさと明るさを選ぶ（colorwheel.js）。
-// カスタムカラーの「＋」、画像変換に使う色の「＋」、色履歴の一番大きい丸（今の色）から開く。
+// カスタムカラーの「＋」、画像変換に使う色の「＋」、色履歴の立方体（今の色の面）から開く。
 const colorPickModal = document.getElementById('color-pick-modal');
 // パネルを閉じている間（スマホ・タブレットでは画面外へずらしている）でも開けるよう、パネルの外に出しておく
 document.body.appendChild(colorPickModal);
@@ -2825,28 +2949,71 @@ const colorNewEl = document.getElementById('color-new');
 const colorHexInput = document.getElementById('color-hex');
 const btnColorEyedropper = document.getElementById('btn-color-eyedropper');
 
-function showPickedColor(hex, fromHexInput, fromRgb) {
+// fromRgb: R・G・B の数字を打っている途中（その欄は書き換えない）、fromLight: 明るさを動かしているとき
+function showPickedColor(hex, fromHexInput, fromRgb, fromLight) {
   customColorPicker.value = hex;
   colorNewEl.style.background = hex;
   if (!fromHexInput) colorHexInput.value = hex;
   updateRgbRows(hex, fromRgb);
+  updateLightRow(hex, fromLight);
 }
 
 // R・G・B の数字の欄とスライダー。輪っか・コード・スライダーのどれを動かしても、ほかも同じ色に合わせる。
 // スライダーの帯には「今の色から、その値だけを 0〜255 に変えたときの色」を出す
-const RGB_CHANNELS = [['R', '赤'], ['G', '緑'], ['B', '青']];
+// いちばん上には、色合いを保ったまま黒〜白の間で動かす「明るさ」（0〜100）を置く
 const colorRgbEl = document.getElementById('color-rgb');
-const rgbRows = RGB_CHANNELS.map(([key, name], ch) => {
+function makePickRow(key, max, label) {
   const row = document.createElement('div');
   row.className = 'color-rgb-row';
   row.innerHTML = `<label class="color-rgb-key">${key}</label>`
-    + `<input type="number" class="color-rgb-num" min="0" max="255" step="1" inputmode="numeric" aria-label="${name}（0〜255）">`
-    + `<input type="range" class="color-rgb-slider" min="0" max="255" step="1" aria-label="${name}のスライダー">`;
+    + `<input type="number" class="color-rgb-num" min="0" max="${max}" step="1" inputmode="numeric" aria-label="${label}（0〜${max}）">`
+    + `<input type="range" class="color-rgb-slider" min="0" max="${max}" step="1" aria-label="${label}のスライダー">`;
   colorRgbEl.appendChild(row);
   const num = row.querySelector('.color-rgb-num'), slider = row.querySelector('.color-rgb-slider');
   row.querySelector('label').addEventListener('click', () => num.focus());
-  return { ch, num, slider };
+  return { num, slider };
+}
+const lightRow = makePickRow('明るさ', 100, '明るさ');
+// 明るさを動かす元の色。動かしている間は変えないので、黒や白まで動かしても、戻せば元の色合いに戻る
+let lightAnchor = null; // { hex, L, C, h }
+// 明るさ v（0〜100）にしたときの色。人の目に見える明るさ（shadeColors と同じ OKLCH）で動かす
+function colorAtLight(v) {
+  const a = lightAnchor;
+  if (v === 0) return '#000000';
+  if (v === 100) return '#ffffff';
+  return v === Math.round(a.L * 100) ? a.hex : oklchToHex(v / 100, a.C, a.h);
+}
+function updateLightRow(hex, fromLight) {
+  const { num, slider } = lightRow;
+  if (!fromLight) {
+    lightAnchor = { hex, ...hexToOklch(hex) };
+    const stops = Array.from({ length: 21 }, (_, i) => colorAtLight(i * 5));
+    slider.style.background = `linear-gradient(to right, ${stops.join(', ')})`;
+    num.value = slider.value = Math.round(lightAnchor.L * 100);
+  }
+}
+// typing: 数字の欄に打っている途中（その欄は書き換えない）
+function applyLight(value, typing) {
+  const v = Math.max(0, Math.min(100, Math.round(value)));
+  const hex = colorAtLight(v);
+  if (!typing) lightRow.num.value = v;
+  lightRow.slider.value = v;
+  colorWheel.setHex(hex);
+  showPickedColor(hex, false, false, true);
+}
+lightRow.slider.addEventListener('input', () => applyLight(+lightRow.slider.value));
+lightRow.num.addEventListener('input', () => {
+  const v = parseInt(lightRow.num.value, 10);
+  if (v >= 0 && v <= 100) applyLight(v, true);
 });
+lightRow.num.addEventListener('change', () => {
+  const v = parseInt(lightRow.num.value, 10);
+  if (!Number.isNaN(v)) applyLight(v);
+  lightRow.num.value = lightRow.slider.value;
+});
+
+const RGB_CHANNELS = [['R', '赤'], ['G', '緑'], ['B', '青']];
+const rgbRows = RGB_CHANNELS.map(([key, name], ch) => ({ ch, ...makePickRow(key, 255, name) }));
 const hexToRgbArr = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
 const rgbArrToHex = rgb => '#' + rgb.map(v => v.toString(16).padStart(2, '0')).join('');
 function updateRgbRows(hex, fromRgb) {
@@ -2860,25 +3027,27 @@ function updateRgbRows(hex, fromRgb) {
     slider.style.background = `linear-gradient(to right, ${rgbArrToHex(lo)}, ${rgbArrToHex(hi)})`;
   }
 }
-function applyRgbChannel(ch, value) {
+function applyRgbChannel(ch, value, typing = false) {
   const rgb = hexToRgbArr(customColorPicker.value);
   rgb[ch] = Math.max(0, Math.min(255, Math.round(value)));
   const hex = rgbArrToHex(rgb);
   colorWheel.setHex(hex);
-  showPickedColor(hex, false, true);
+  showPickedColor(hex, false, typing);
 }
 for (const { ch, num, slider } of rgbRows) {
   slider.addEventListener('input', () => applyRgbChannel(ch, +slider.value));
   // 数字は 0〜255 の正しい数になった時点で反映し、欄を離れたときに範囲に収める
   num.addEventListener('input', () => {
     const v = parseInt(num.value, 10);
-    if (v >= 0 && v <= 255) applyRgbChannel(ch, v);
+    if (v >= 0 && v <= 255) applyRgbChannel(ch, v, true);
   });
   num.addEventListener('change', () => {
     const v = parseInt(num.value, 10);
     applyRgbChannel(ch, Number.isNaN(v) ? hexToRgbArr(customColorPicker.value)[ch] : v);
     num.value = hexToRgbArr(customColorPicker.value)[ch];
   });
+}
+for (const { num } of [lightRow, ...rgbRows]) {
   num.addEventListener('keydown', e => {
     if (e.key === 'Enter') { num.blur(); document.getElementById('btn-color-ok').click(); }
     if (e.key === 'Escape') closeColorPicker();
@@ -2976,7 +3145,7 @@ function pageColorAt(x, y) {
     return compositeAt(row, col);
   }
   if (refSampleCtx && refBody.contains(el)) return refColorAt(x, y) || undefined;
-  const sw = el.closest('.swatch, .color-dot');
+  const sw = el.closest('.swatch, .color-dot, .cube-face');
   if (sw) return cssColorToHex(getComputedStyle(sw).backgroundColor) || undefined;
   return undefined;
 }
@@ -3517,6 +3686,7 @@ const rangeAutoCloseCheckbox = document.getElementById('range-autoclose');
 function updateSelectionButtons() {
   // 選択範囲が作り直されたら、移動中の中身はその位置で確定する
   if (floating && selectionMask !== floating.mask) floating = null;
+  scheduleScaleFrame();
   updateClipboardButtons();
   btnSelRange.classList.toggle('active', selectionMode === 'range');
   btnSelColor.classList.toggle('active', selectionMode === 'color');
@@ -3695,7 +3865,7 @@ function showSelSizeLabel(minC, minR, maxC, maxR) {
   // 枠の右下の角（画面の座標）。すぐ外側に置き、画面からはみ出すなら内側へ寄せる
   const rect = cOv.getBoundingClientRect();
   const cell = rect.width / cols;
-  const x = rect.left + (maxC + 1) * cell, y = rect.top + (maxR + 1) * cell;
+  const x = rect.left + (canvasFlipped ? cols - minC : maxC + 1) * cell, y = rect.top + (maxR + 1) * cell;
   const lw = selSizeLabel.offsetWidth, lh = selSizeLabel.offsetHeight;
   selSizeLabel.style.left = Math.max(4, Math.min(window.innerWidth - lw - 4, x + 4)) + 'px';
   selSizeLabel.style.top = Math.max(4, Math.min(window.innerHeight - lh - 4, y + 4)) + 'px';
@@ -3915,14 +4085,17 @@ function activeFloatPixels() {
   return entry ? entry.pixels : null;
 }
 
+// 持ち上げている中身が、今の対象（選んだレイヤー／全レイヤー）のものか
+function floatFits(targets) {
+  if (!floating) return false;
+  const prev = floating.targets || [];
+  return floating.all === moveAllLayers && prev.length === targets.length && prev.every((l, i) => l === targets[i]);
+}
 // 移動を1回ぶん始める（ドラッグ開始・矢印キー）。動かせない場合はfalse。
 function beginMove() {
   const targets = moveTargets();
   if (!targets.length) return false;
-  // 対象（選んだレイヤー／全レイヤー）が変わった後は、今の位置で確定して持ち上げ直す
-  const prev = floating && (floating.targets || []);
-  if (floating && (floating.all !== moveAllLayers || prev.length !== targets.length
-    || prev.some((l, i) => l !== targets[i]))) floating = null;
+  if (!floatFits(targets)) floating = null; // 対象が変わった後は、今の位置で確定して持ち上げ直す
   if (!floating && !liftSelection()) return false;
   pushSnapshot(layersSnapshot(), true); // 1回の移動ごとにUndoできるようにする
   return true;
@@ -3953,6 +4126,431 @@ function redrawOverlay() {
   ctx.clearRect(0, 0, cOv.width, cOv.height);
   drawSelectionOverlay(ctx);
 }
+
+// ── 拡大縮小（移動ツールの枠） ─────────────────────────
+// 移動ツールのとき、動かすもの（選択範囲、無ければ選んだレイヤーの絵）を枠で囲み、
+// 角と辺の8つのつまみで大きさを変えられるようにする。中身は floating に持ち上げて扱うので、
+// 続けて動かしたり、大きさを変え直したりできる。
+//
+// 縮めたり広げたりしても形が崩れにくいよう、次のようにする。
+// ・元の絵（floating.src）を覚えておき、大きさを変えるたびにそこから作り直す（何度変えても劣化しない）
+// ・縮めるとき：等間隔に間引かず、隣とほとんど同じ列・行から先に、隣どうしを1つにまとめる。
+//   まとめるマスの色が違うときは、1マス幅の線（輪郭など）を優先して残す
+// ・広げるとき：1マス幅の線が太らないよう、線の無い列・行を先に増やす（ちょうど2倍・3倍なら全部が同じ大きさになる）
+// ・左右（上下）対称に近い絵は、増やす・まとめる場所も対称にする
+// ・縮めて目・ほお・光などの小さなかたまりが丸ごと消えるときは、1マスだけ残す
+// ・色は元の絵にある色だけを使う（混ぜてぼかさない）
+
+// total マスを parts 個の区間に分ける。戻り値は区間の長さの並び。
+// cost(i, start, size): i 番目の区間を start から size マスにしたときの悪さ（0〜1くらい）
+function splitAxis(total, parts, cost) {
+  if (!parts) return [];
+  const r = total / parts, lo = Math.floor(r), hi = Math.ceil(r);
+  if (lo === hi) return Array(parts).fill(lo);
+  const band = Math.max(1.01, r * 0.4); // 等間隔の位置からずらしてよい幅
+  // 端から順に「i 個目までで t マス使った」ときの一番良い分け方を求める
+  let cur = new Map([[0, 0]]);
+  const from = [];
+  for (let i = 0; i < parts; i++) {
+    const next = new Map(), prev = new Map();
+    for (const [t, c] of cur) {
+      for (let size = lo; size <= hi; size++) {
+        const e = t + size, off = e - (i + 1) * r;
+        if (size < 1 || Math.abs(off) > band || e > total - (parts - 1 - i) || (i === parts - 1 && e !== total)) continue;
+        const score = c + cost(i, t, size) + 0.04 * (off / Math.max(1, r)) ** 2;
+        if (!next.has(e) || score < next.get(e)) { next.set(e, score); prev.set(e, size); }
+      }
+    }
+    cur = next;
+    from.push(prev);
+  }
+  const sizes = [];
+  for (let i = parts - 1, t = total; i >= 0; i--) { const s = from[i].get(t); sizes.unshift(s); t -= s; }
+  return sizes;
+}
+// 対称に近い絵は、左半分を決めて右半分へ写す。対称に分けられないとき（偶数個の区間に奇数マス）はふつうに分ける
+function splitAxisSym(total, parts, cost, symmetric) {
+  if (!symmetric || (parts % 2 === 0 && total % 2 === 1)) return splitAxis(total, parts, cost);
+  let mid = 0;
+  if (parts % 2 === 1) {
+    const r = total / parts;
+    mid = Math.floor(r);
+    if (mid % 2 !== total % 2) mid += 1;
+    if (mid < 1) mid += 2;
+    if (total - mid < parts - 1) mid = total - (parts - 1); // 残りが足りなければ、まん中を小さくする
+    if (mid < 1 || mid % 2 !== total % 2) return splitAxis(total, parts, cost);
+  }
+  const half = splitAxis((total - mid) / 2, (parts - parts % 2) / 2, cost);
+  return [...half, ...(parts % 2 ? [mid] : []), ...half.slice().reverse()];
+}
+// n マスの向きを m マスにするとき、できあがりの各マスが元のどこ（from 以上 to 未満）から来るか
+function scaleAxis(axis, n, m) {
+  const from = new Int32Array(m), to = new Int32Array(m);
+  if (m <= n) {
+    const sizes = splitAxisSym(n, m, (_i, start, size) => {
+      let d = 0;
+      for (let k = start + 1; k < start + size; k++) d += axis.diff[k];
+      return d;
+    }, axis.symmetric);
+    for (let i = 0, t = 0; i < m; i++) { from[i] = t; t += sizes[i]; to[i] = t; }
+  } else {
+    const least = Math.floor(m / n);
+    const sizes = splitAxisSym(m, n, (i, _start, size) => (size - least) * axis.thin[i], axis.symmetric);
+    for (let i = 0, t = 0; i < n; i++) for (let k = 0; k < sizes[i]; k++, t++) { from[t] = i; to[t] = i + 1; }
+  }
+  return { from, to };
+}
+
+// 小さな色のかたまり（目・ほお・光など。斜めもつながっているとみなして DETAIL_MAX マスまで）を探す。
+// 戻り値は、大きい順に並べたマスの番号の並び。模様のように細かい点だらけの絵では、残すと崩れるので空にする
+const DETAIL_MAX = 6;
+function findDetails(g, w, h) {
+  const seen = new Uint8Array(w * h), stack = [], found = [];
+  let colored = 0, small = 0;
+  for (let start = 0; start < g.length; start++) {
+    if (!g[start]) continue;
+    colored++;
+    if (seen[start]) continue;
+    const id = g[start], part = [];
+    let size = 0;
+    seen[start] = 1;
+    stack.push(start);
+    while (stack.length) {
+      const p = stack.pop(), c = p % w, r = (p - c) / w;
+      if (++size <= DETAIL_MAX) part.push(p);
+      for (let y = Math.max(0, r - 1); y <= Math.min(h - 1, r + 1); y++) {
+        for (let x = Math.max(0, c - 1); x <= Math.min(w - 1, c + 1); x++) {
+          const q = y * w + x;
+          if (!seen[q] && g[q] === id) { seen[q] = 1; stack.push(q); }
+        }
+      }
+    }
+    if (size <= DETAIL_MAX) { found.push(part); small += size; }
+  }
+  return small > colored * 0.2 ? [] : found.sort((a, b) => b.length - a.length);
+}
+// 縮めた絵 out から丸ごと消えた小さなかたまりを、1マスだけ書き戻す
+function keepDetails(src, li, X, Y, w, h, out) {
+  const g = src.grids[li], line = src.lines[li], ratio = Math.min(1, w / src.w) * Math.min(1, h / src.h);
+  const colAt = new Int32Array(src.w), rowAt = new Int32Array(src.h);
+  for (let c = w - 1; c >= 0; c--) for (let x = X.from[c]; x < X.to[c]; x++) colAt[x] = c;
+  for (let r = h - 1; r >= 0; r--) for (let y = Y.from[r]; y < Y.to[r]; y++) rowAt[y] = r;
+  const small = new Set(src.details[li].flat()), used = new Set();
+  for (const part of src.details[li]) {
+    if (part.length * ratio < 0.3) break; // とても小さくするときは、無理に残さない
+    const color = src.colors[g[part[0]]], count = new Map();
+    for (const p of part) {
+      const x = p % src.w, at = rowAt[(p - x) / src.w] * w + colAt[x];
+      count.set(at, (count.get(at) || 0) + 1);
+    }
+    const spots = [...count.keys()];
+    if (spots.some(at => out[(at / w) | 0][at % w] === color)) continue; // もう残っている
+    // 輪郭などの線や、ほかの小さなかたまりを消してしまう所には置かない
+    const free = spots.filter(at => {
+      if (used.has(at)) return false;
+      const c = at % w, r = (at - c) / w, now = out[r][c];
+      if (!now) return false;
+      for (let y = Y.from[r]; y < Y.to[r]; y++) for (let x = X.from[c]; x < X.to[c]; x++) {
+        const p = y * src.w + x;
+        if (src.colors[g[p]] === now && (line[p] || small.has(p))) return false;
+      }
+      return true;
+    });
+    if (!free.length) continue;
+    const at = free.reduce((a, b) => count.get(b) > count.get(a) ? b : a);
+    out[(at / w) | 0][at % w] = color;
+    used.add(at);
+  }
+}
+
+// 拡大縮小の元になる絵を、計算しやすい形にする。layersPx: レイヤーごとの [行][列] の色
+function makeScaleSource(layersPx, pmask, w, h) {
+  const colors = [null], ids = new Map(), dark = [1e9]; // 番号0は透明
+  const grids = layersPx.map(px => {
+    const g = new Uint32Array(w * h);
+    for (let r = 0; r < h; r++) for (let c = 0; c < w; c++) {
+      const v = px[r][c];
+      if (!v) continue;
+      let id = ids.get(v);
+      if (id === undefined) {
+        id = colors.length;
+        ids.set(v, id);
+        colors.push(v);
+        const [cr, cg, cb] = hexToRgbArr(v);
+        dark.push(cr * 0.3 + cg * 0.59 + cb * 0.11);
+      }
+      g[r * w + c] = id;
+    }
+    return g;
+  });
+  // 向きごとに、隣の列（行）との違い diff と、1マス幅の線がどれだけあるか thin（どちらも割合）
+  const measure = (n, across, step, cross) => {
+    const diff = new Float32Array(n + 1), thin = new Float32Array(n);
+    for (const g of grids) {
+      for (let i = 0; i < n; i++) {
+        for (let k = 0; k < across; k++) {
+          const p = i * step + k * cross, v = g[p];
+          const a = i > 0 ? g[p - step] : 0, b = i < n - 1 ? g[p + step] : 0;
+          if (i > 0 && v !== a) diff[i]++;
+          if (v && v !== a && v !== b) thin[i]++;
+        }
+      }
+    }
+    let gap = 0, sum = 0;
+    for (let i = 1; i < n; i++) { gap += Math.abs(diff[i] - diff[n - i]); sum += diff[i]; }
+    const all = across * grids.length;
+    for (let i = 0; i < n; i++) { diff[i] /= all; thin[i] /= all; }
+    return { diff, thin, symmetric: gap <= sum * 0.35 };
+  };
+  // 1マス幅の線の印（左右とも違う、または上下とも違うマス）
+  const lines = grids.map(g => {
+    const m = new Uint8Array(w * h);
+    for (let r = 0; r < h; r++) for (let c = 0; c < w; c++) {
+      const p = r * w + c, v = g[p];
+      const L = c > 0 ? g[p - 1] : 0, R = c < w - 1 ? g[p + 1] : 0;
+      const U = r > 0 ? g[p - w] : 0, D = r < h - 1 ? g[p + w] : 0;
+      if ((v !== L && v !== R) || (v !== U && v !== D)) m[p] = 1;
+    }
+    return m;
+  });
+  return {
+    w, h, pmask, colors, dark, grids, lines, layersPx,
+    details: grids.map(g => findDetails(g, w, h)),
+    colAxis: measure(w, h, 1, w), rowAxis: measure(h, w, w, 1),
+  };
+}
+
+// 元の絵を w×h にする。戻り値は { layers: レイヤーごとの [行][列] の色, pmask }
+function scalePixels(src, w, h) {
+  if (w === src.w && h === src.h) return { layers: src.layersPx, pmask: src.pmask };
+  const X = scaleAxis(src.colAxis, src.w, w), Y = scaleAxis(src.rowAxis, src.h, h);
+  const score = new Float64Array(src.colors.length);
+  const layers = src.grids.map((g, li) => {
+    const line = src.lines[li], out = [];
+    for (let r = 0; r < h; r++) {
+      const row = new Array(w), r1 = Y.from[r], r2 = Y.to[r];
+      for (let c = 0; c < w; c++) {
+        const c1 = X.from[c], c2 = X.to[c], first = g[r1 * src.w + c1];
+        let same = true;
+        for (let y = r1; same && y < r2; y++) for (let x = c1; x < c2; x++) if (g[y * src.w + x] !== first) { same = false; break; }
+        if (same) { row[c] = src.colors[first]; continue; }
+        // 色が混ざっている：マスの数の多い色にする。ただし線のマスは重く数え、線が途切れないようにする
+        const boost = Math.max(1.5, (Math.min(4, Math.max(r2 - r1, c2 - c1)) - 1) * 1.15);
+        let best = -1;
+        const seen = [];
+        for (let y = r1; y < r2; y++) for (let x = c1; x < c2; x++) {
+          const p = y * src.w + x, id = g[p];
+          if (!score[id]) seen.push(id);
+          score[id] += line[p] ? (id ? boost : Math.sqrt(boost)) : 1; // 透明なすき間は、線より控えめに残す
+        }
+        for (const id of seen) {
+          if (best < 0 || score[id] > score[best] || (score[id] === score[best] && src.dark[id] < src.dark[best])) best = id; // 同じなら暗い色（輪郭）を残す
+        }
+        for (const id of seen) score[id] = 0;
+        row[c] = src.colors[best];
+      }
+      out.push(row);
+    }
+    if (src.details[li].length && (w < src.w || h < src.h)) keepDetails(src, li, X, Y, w, h, out);
+    return out;
+  });
+  let pmask = null;
+  if (src.pmask) {
+    pmask = Array.from({ length: h }, (_, r) => Array.from({ length: w }, (_, c) => {
+      if (layers.some(px => px[r][c])) return true;
+      let n = 0, all = 0;
+      for (let y = Y.from[r]; y < Y.to[r]; y++) for (let x = X.from[c]; x < X.to[c]; x++) { all++; if (src.pmask[y][x]) n++; }
+      return n * 2 >= all;
+    }));
+  }
+  return { layers, pmask };
+}
+
+// 色のあるマスを囲む四角（grids: [行][列] の並びをいくつか。何も無ければ null）
+function contentBounds(grids, w, h) {
+  let minR = h, maxR = -1, minC = w, maxC = -1;
+  for (const px of grids) {
+    for (let r = 0; r < h; r++) {
+      const row = px[r];
+      let c = 0;
+      while (c < w && !row[c]) c++;
+      if (c === w) continue;
+      let e = w - 1;
+      while (!row[e]) e--;
+      if (r < minR) minR = r;
+      if (r > maxR) maxR = r;
+      if (c < minC) minC = c;
+      if (e > maxC) maxC = e;
+    }
+  }
+  return maxR < 0 ? null : { x: minC, y: minR, w: maxC - minC + 1, h: maxR - minR + 1 };
+}
+
+// 今の枠の位置と大きさ（マス。拡大縮小できるものが無ければ null）
+function scaleBox() {
+  const targets = moveTargets();
+  if (!targets.length) return null;
+  if (floatFits(targets)) {
+    const { x, y, w, h, pmask, src, entries } = floating;
+    if (pmask || src) return { x, y, w, h };
+    if (!floating.content) floating.content = contentBounds(entries.map(en => en.pixels), w, h);
+    const b = floating.content;
+    return b && { x: x + b.x, y: y + b.y, w: b.w, h: b.h };
+  }
+  return selectionMask ? selectionBounds(selectionMask) : contentBounds(targets.map(l => l.cells), cols, rows);
+}
+
+// 拡大縮小を1回ぶん始める。中身を持ち上げ、元の絵を覚える。できなければ false
+function beginScale() {
+  if (!scaleBox() || !beginMove()) return false;
+  const f = floating;
+  if (f.src) return true;
+  if (!f.pmask) {
+    // レイヤー全体を持ち上げているときは、絵のある範囲だけに切り詰める
+    const b = contentBounds(f.entries.map(en => en.pixels), f.w, f.h);
+    f.entries.forEach(en => { en.pixels = en.pixels.slice(b.y, b.y + b.h).map(row => row.slice(b.x, b.x + b.w)); });
+    f.x += b.x; f.y += b.y; f.w = b.w; f.h = b.h;
+  }
+  f.src = makeScaleSource(f.entries.map(en => en.pixels), f.pmask, f.w, f.h);
+  return true;
+}
+function scaleFloatTo(box) {
+  const f = floating;
+  if (box.x === f.x && box.y === f.y && box.w === f.w && box.h === f.h) return;
+  restoreFloatBase();
+  if (box.w !== f.w || box.h !== f.h) {
+    const { layers: scaled, pmask } = scalePixels(f.src, box.w, box.h);
+    f.entries.forEach((en, i) => { en.pixels = scaled[i]; });
+    f.pmask = pmask;
+  }
+  Object.assign(f, box);
+  stampFloat();
+  drawCells();
+  redrawOverlay();
+}
+
+const scaleFrame = document.getElementById('scale-frame');
+const scaleWInput = document.getElementById('scale-w');
+const scaleHInput = document.getElementById('scale-h');
+const scaleKeepRatio = document.getElementById('scale-keep-ratio');
+const maxScaleW = () => cols * 2, maxScaleH = () => rows * 2; // 大きくできるのは、キャンバスの縦横それぞれ2倍まで
+
+// 絵・レイヤー・選択範囲・表示の大きさが変わるたびに呼ぶ（起動の途中でも呼ばれる）
+function scheduleScaleFrame() {
+  if (scaleFramePending || (currentTool !== 'move' && !scaleFrameShown)) return;
+  scaleFramePending = true;
+  requestAnimationFrame(() => { scaleFramePending = false; updateScaleFrame(); });
+}
+function updateScaleFrame() {
+  if (scaleDrag && currentTool !== 'move') endScaleDrag();
+  const box = started && currentTool === 'move' && selectionMode === 'none' ? scaleBox() : null;
+  scaleFrameShown = !!box;
+  scaleFrame.style.display = box ? '' : 'none';
+  scaleWInput.disabled = scaleHInput.disabled = !box;
+  if (document.activeElement !== scaleWInput) scaleWInput.value = box ? box.w : '';
+  if (document.activeElement !== scaleHInput) scaleHInput.value = box ? box.h : '';
+  if (!box) return;
+  Object.assign(scaleFrame.style, {
+    left: box.x / cols * 100 + '%', top: box.y / rows * 100 + '%',
+    width: box.w / cols * 100 + '%', height: box.h / rows * 100 + '%',
+  });
+  // 画面の上で小さいときは、辺のつまみが角と重なるので出さない
+  const cell = cellPx() * zoom;
+  scaleFrame.classList.toggle('narrow', box.w * cell < 44);
+  scaleFrame.classList.toggle('short', box.h * cell < 44);
+}
+
+// つまみ dir（n・s・e・w の組み合わせ）を dx, dy マス動かしたときの枠。反対側の辺・角は動かさない
+function draggedBox(b, dir, dx, dy, keep) {
+  const clamp = (v, max) => Math.max(1, Math.min(max, Math.round(v)));
+  const horizontal = /[ew]/.test(dir), vertical = /[ns]/.test(dir);
+  let w = horizontal ? b.w + (dir.includes('e') ? dx : -dx) : b.w;
+  let h = vertical ? b.h + (dir.includes('s') ? dy : -dy) : b.h;
+  if (keep && horizontal && vertical) {
+    // 角は縦横の比を保つ：大きく動かしたほうの向きに合わせる
+    const sx = w / b.w, sy = h / b.h;
+    let s = Math.abs(sx - 1) > Math.abs(sy - 1) ? sx : sy;
+    s = Math.max(1 / Math.max(b.w, b.h), Math.min(s, maxScaleW() / b.w, maxScaleH() / b.h));
+    w = b.w * s; h = b.h * s;
+  }
+  w = clamp(w, maxScaleW()); h = clamp(h, maxScaleH());
+  return { x: dir.includes('w') ? b.x + b.w - w : b.x, y: dir.includes('n') ? b.y + b.h - h : b.y, w, h };
+}
+// 画面の位置を、キャンバスのマス目の位置（小数）に直す。途中で表示を拡大・スクロールしてもずれない
+function scalePointer(p) {
+  const rect = unflippedRect(wrap), cell = cellPx() * zoom;
+  return { x: (unflipX(p.clientX) - rect.left) / cell, y: (p.clientY - rect.top) / cell };
+}
+function applyScaleDrag() {
+  const d = scaleDrag;
+  if (!d) return;
+  d.raf = 0;
+  const at = scalePointer(d.at), dx = at.x - d.x, dy = at.y - d.y;
+  const box = draggedBox(d.box, d.dir, dx, dy, scaleKeepRatio.checked !== d.at.shiftKey);
+  if (!d.moved) {
+    if (box.w === d.box.w && box.h === d.box.h) return; // まだ1マスも変わっていない
+    if (!beginScale()) { endScaleDrag(); return; }
+    d.moved = true;
+  }
+  scaleFloatTo(box);
+  updateScaleFrame();
+  showSelSizeLabel(box.x, box.y, box.x + box.w - 1, box.y + box.h - 1);
+}
+function endScaleDrag() {
+  const d = scaleDrag;
+  if (!d) return;
+  if (d.raf) { cancelAnimationFrame(d.raf); applyScaleDrag(); }
+  scaleDrag = null;
+  hideSelSizeLabel();
+  updateSelSizeStatus();
+  if (d.moved) updateLayerThumbnails();
+}
+scaleFrame.querySelectorAll('.scale-handle').forEach(handle => {
+  handle.addEventListener('pointerdown', e => {
+    if (e.button !== 0 || scaleDrag || isPainting || moveDrag) return;
+    e.preventDefault();
+    const box = scaleBox();
+    if (!box) return;
+    try { handle.setPointerCapture(e.pointerId); } catch (err) { /* 捕捉できなくても、つまみの上では動かせる */ }
+    scaleDrag = {
+      id: e.pointerId, dir: handle.dataset.dir, box, ...scalePointer(e),
+      at: { clientX: e.clientX, clientY: e.clientY, shiftKey: e.shiftKey }, moved: false, raf: 0,
+    };
+  });
+  handle.addEventListener('pointermove', e => {
+    const d = scaleDrag;
+    if (!d || e.pointerId !== d.id) return;
+    d.at = { clientX: e.clientX, clientY: e.clientY, shiftKey: e.shiftKey };
+    if (!d.raf) d.raf = requestAnimationFrame(applyScaleDrag); // 大きい絵でも遅れないよう、1画面に1回だけ作り直す
+  });
+  ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(type => {
+    handle.addEventListener(type, e => { if (scaleDrag && e.pointerId === scaleDrag.id) endScaleDrag(); });
+  });
+});
+
+// 数字で大きさを決める（左上は動かさない）。「縦横比を保つ」がオンなら、もう片方も合わせて変える
+function applyScaleInput(input) {
+  const box = scaleBox(), v = parseInt(input.value, 10);
+  if (box && v >= 1 && !scaleDrag) {
+    const wide = input === scaleWInput;
+    const s = v / (wide ? box.w : box.h);
+    const keep = scaleKeepRatio.checked;
+    const w = Math.max(1, Math.min(maxScaleW(), wide ? v : keep ? Math.round(box.w * s) : box.w));
+    const h = Math.max(1, Math.min(maxScaleH(), !wide ? v : keep ? Math.round(box.h * s) : box.h));
+    if ((w !== box.w || h !== box.h) && beginScale()) {
+      scaleFloatTo({ x: box.x, y: box.y, w, h });
+      updateLayerThumbnails();
+    }
+  }
+  const now = scaleBox();
+  scaleWInput.value = now ? now.w : '';
+  scaleHInput.value = now ? now.h : '';
+  updateScaleFrame();
+}
+[scaleWInput, scaleHInput].forEach(input => {
+  input.addEventListener('change', () => applyScaleInput(input));
+  input.addEventListener('keydown', e => { if (e.key === 'Enter') input.blur(); });
+});
 
 // ── コピー・切り取り・貼り付け ────────────────────────
 // アクティブレイヤーの選択範囲が対象。貼り付けた内容は移動中の状態になるので、
@@ -4060,7 +4658,7 @@ document.addEventListener('keydown', e => {
     else if (e.code === 'KeyA') { selectAll(); handled = true; }
   } else if (e.code === 'Delete' || e.code === 'Backspace') {
     handled = deleteSelection();
-  } else if (currentTool === 'move' && ARROW_KEYS[e.code] && !isPainting && !moveDrag) {
+  } else if (currentTool === 'move' && ARROW_KEYS[e.code] && !isPainting && !moveDrag && !scaleDrag) {
     const [dx, dy] = ARROW_KEYS[e.code];
     const step = e.shiftKey ? 10 : 1;
     nudgeSelection(dx * step, dy * step);
@@ -4103,6 +4701,7 @@ function setMoveTarget(all) {
   document.querySelectorAll('.move-target-btn').forEach(b => {
     b.classList.toggle('active', (b.dataset.all === '1') === all);
   });
+  scheduleScaleFrame();
   updateHeaderStatus();
 }
 document.querySelectorAll('.move-target-btn').forEach(b => {
@@ -4140,6 +4739,7 @@ function setTool(t) {
   updateCanvasCursor();
   updateHeaderStatus();
   if (t !== 'pick') hidePickLoupe();
+  scheduleScaleFrame(); // 拡大縮小の枠は移動ツールのときだけ出す
   if (window.onToolChanged) window.onToolChanged(t); // ボーン（bones.js）の表示を切り替える
 }
 
@@ -4226,6 +4826,7 @@ const SHORTCUT_GROUPS = [
     ['Ctrl＋A', 'すべて選択'],
     ['Delete', '選択範囲を消す'],
     ['矢印キー', '移動ツールで動かす（Shift で10マス）'],
+    ['Shift＋角のつまみ', '拡大縮小で「縦横比を保つ」を逆にする'],
   ]],
   ['表示', [
     ['Ctrl＋ホイール', '拡大・縮小'],
@@ -4234,6 +4835,7 @@ const SHORTCUT_GROUPS = [
     ['Ctrl＋1', '100%'],
     ['右ドラッグ', 'キャンバスを動かす'],
     ['D（押している間）', '描いた絵だけを表示'],
+    ['F（押している間）', '左右反転して表示'],
     ['?', 'この一覧'],
   ]],
 ];
@@ -4283,7 +4885,7 @@ document.addEventListener('keydown', e => {
 });
 
 // ── 絵の確認モード ────────────────────────────────────
-// Dキー（または右下の👁ボタン）を押している間だけ、描いた絵以外
+// Dキー（または道具バーの👁ボタン）を押している間だけ、描いた絵以外
 // （市松模様の背景・グリッド・定規・選択表示・トレース・パネルやボタン類）を隠す。
 // 背景はヘッダーで選んだ色のままなので、白・灰・黒それぞれの上での見え方を確かめられる。
 const btnArtPreview = document.getElementById('btn-art-preview');
@@ -4318,6 +4920,58 @@ btnArtPreview.addEventListener('pointerdown', e => {
   btnArtPreview.addEventListener(type, () => setArtPreview(false));
 });
 btnArtPreview.addEventListener('contextmenu', e => e.preventDefault()); // スマホの長押しメニューを出さない
+
+// ── 左右反転して見る ──────────────────────────────────
+// Fキー（または道具バーの👁の下のボタン）を押している間だけ、キャンバスエリア全体を左右反転して表示する
+// （絵のデータは変えない）。左右のバランスの崩れに気付くためのもの。
+// 反転したままでも描けるよう、画面の位置は unflipX・unflippedRect で直して読む。
+const btnFlipView = document.getElementById('btn-flip-view');
+let flipWanted = false;
+const stagePointers = new Set(); // キャンバスの上で押している途中のマウスや指
+
+function applyCanvasFlip() {
+  // 線を引いている途中などで切り替わると、カーソルの位置が反対側へ飛んでしまうので、離すまで待つ
+  if (flipWanted === canvasFlipped || stagePointers.size) return;
+  canvasFlipped = flipWanted;
+  document.body.classList.toggle('canvas-flipped', canvasFlipped);
+  drawRulers();
+  refreshModifierPreview(); // カーソルの下のマスが変わるので、ガイドの枠も描き直す
+}
+function setCanvasFlip(on) {
+  if (on && (!started || document.body.classList.contains('tetris-playing') || document.body.classList.contains('tetris-stage'))) return;
+  flipWanted = on;
+  btnFlipView.classList.toggle('active', on);
+  applyCanvasFlip();
+}
+
+document.addEventListener('keydown', e => {
+  if (e.code !== 'KeyF' || e.repeat) return;
+  if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+  if (isTypingTarget(e.target)) return;
+  e.preventDefault();
+  setCanvasFlip(true);
+});
+document.addEventListener('keyup', e => {
+  if (e.code === 'KeyF') setCanvasFlip(false);
+});
+window.addEventListener('blur', () => { stagePointers.clear(); setCanvasFlip(false); });
+document.getElementById('canvas-stage').addEventListener('pointerdown', e => stagePointers.add(e.pointerId), true);
+['pointerup', 'pointercancel'].forEach(type => {
+  // このあとに届く mouseup・touchend の処理が済んでから切り替える
+  window.addEventListener(type, e => {
+    if (stagePointers.delete(e.pointerId)) setTimeout(applyCanvasFlip, 0);
+  }, true);
+});
+
+btnFlipView.addEventListener('pointerdown', e => {
+  e.preventDefault();
+  try { btnFlipView.setPointerCapture(e.pointerId); } catch (err) { /* 捕捉できなくても押している間は効く */ }
+  setCanvasFlip(true);
+});
+['pointerup', 'pointercancel', 'lostpointercapture'].forEach(type => {
+  btnFlipView.addEventListener(type, () => setCanvasFlip(false));
+});
+btnFlipView.addEventListener('contextmenu', e => e.preventDefault());
 
 // ── テンプレート図形メニュー ──────────────────────────
 const shapeMenu = document.getElementById('shape-menu');
@@ -4441,8 +5095,15 @@ document.getElementById('btn-resize').addEventListener('click', () => {
 });
 
 // ── グリッド表示切替 ──────────────────────────────────
-document.getElementById('show-grid').addEventListener('change', e => {
-  showGrid = e.target.checked;
+// グリッド線の表示・非表示は、このブラウザに記憶して次に開いたときも同じにする
+const SHOW_GRID_KEY = 'pixelart-show-grid';
+const showGridCheckbox = document.getElementById('show-grid');
+try {
+  if (localStorage.getItem(SHOW_GRID_KEY) === '0') { showGridCheckbox.checked = false; showGrid = false; }
+} catch (err) { /* 読めなければ表示する */ }
+showGridCheckbox.addEventListener('change', () => {
+  showGrid = showGridCheckbox.checked;
+  try { localStorage.setItem(SHOW_GRID_KEY, showGrid ? '1' : '0'); } catch (err) { /* 覚えられなくても切り替えはできる */ }
   drawGrid();
 });
 
@@ -4707,8 +5368,9 @@ function placeRulerLocks(layout, cell) {
     const ruler = horizontal ? rulerTop : rulerLeft;
     const count = horizontal ? cols : rows;
     if (!lay || !range || range.start > count) return;
-    const center = lay.offset + ((range.start - 1) + (Math.min(range.end, count) - range.start + 1) / 2) * cell;
     const length = horizontal ? ruler.offsetWidth : ruler.offsetHeight;
+    let center = lay.offset + ((range.start - 1) + (Math.min(range.end, count) - range.start + 1) / 2) * cell;
+    if (horizontal && canvasFlipped) center = length - center;
     if (center < 0 || center > length) return; // 見えていない
     const b = document.createElement('button');
     b.className = 'ruler-lock' + (kept ? ' kept' : '');
@@ -4766,7 +5428,8 @@ function layoutRulers() {
     place(rulerTop, visX1, topY, visX2 - visX1, RULER_H);
     place(rulerLeft, leftX, visY1, RULER_W, visY2 - visY1);
     place(rulerCorner, leftX, topY, RULER_W, RULER_H);
-    result.top = { offset: w.left - visX1 };
+    // 左右反転して見ている間は、右端から測る（drawRuler も右から左へ描く）
+    result.top = { offset: canvasFlipped ? visX2 - w.right : w.left - visX1 };
     result.left = { offset: w.top - visY1 };
   } else {
     hide(rulerTop);
@@ -4781,8 +5444,10 @@ function drawRuler(cv, count, cell, offset, range, hover, horizontal, colors, ke
   const { ctx, w, h } = prepareRulerCanvas(cv);
   const length = horizontal ? w : h;
   const thick = horizontal ? h : w;
+  const mirrored = horizontal && canvasFlipped; // 左右反転して見ている間は、列の番号も右から左へ並べる
   // 定規の向きに関係なく「長さ方向の位置 pos・幅方向の位置 across」で矩形を塗る
   const fill = (pos, size, across, depth) => {
+    if (mirrored) pos = length - pos - size;
     if (horizontal) ctx.fillRect(pos, across, size, depth);
     else ctx.fillRect(across, pos, depth, size);
   };
@@ -4828,7 +5493,7 @@ function drawRuler(cv, count, cell, offset, range, hover, horizontal, colors, ke
     const n = i + 1;
     if (n === 1 ? !showOne : n % step !== 0) continue;
     const center = offset + (i + 0.5) * cell;
-    if (horizontal) ctx.fillText(String(n), center, h * 0.36);
+    if (horizontal) ctx.fillText(String(n), mirrored ? length - center : center, h * 0.36);
     else ctx.fillText(String(n), w * 0.42, center);
   }
 }
@@ -4836,8 +5501,8 @@ function drawRuler(cv, count, cell, offset, range, hover, horizontal, colors, ke
 // ── 定規のクリック・ドラッグで強調する ──
 function rulerIndexAt(e, horizontal) {
   const cell = cellPx() * zoom;
-  const wrapRect = wrap.getBoundingClientRect();
-  const pos = horizontal ? e.clientX - wrapRect.left : e.clientY - wrapRect.top;
+  const wrapRect = unflippedRect(wrap);
+  const pos = horizontal ? unflipX(e.clientX) - wrapRect.left : e.clientY - wrapRect.top;
   const count = horizontal ? cols : rows;
   return Math.max(1, Math.min(count, Math.floor(pos / cell) + 1));
 }
@@ -4943,14 +5608,15 @@ function setZoom(z) {
 // レイアウトされたwrapの画面上の位置を測定し、スクロール位置を補正する。
 function zoomAround(newZoom, clientX, clientY) {
   const oldZoom = zoom;
-  const wrapRectBefore = wrap.getBoundingClientRect();
+  clientX = unflipX(clientX);
+  const wrapRectBefore = unflippedRect(wrap);
   // その点の下のセル座標（zoomに依存しない値）を記録
   const contentX = (clientX - wrapRectBefore.left) / oldZoom;
   const contentY = (clientY - wrapRectBefore.top) / oldZoom;
 
   setZoom(newZoom); // zoomは内部でMIN_ZOOM〜maxZoom()にクランプされる
 
-  const wrapRectAfter = wrap.getBoundingClientRect();
+  const wrapRectAfter = unflippedRect(wrap);
   canvasArea.scrollLeft += wrapRectAfter.left - (clientX - contentX * zoom);
   canvasArea.scrollTop  += wrapRectAfter.top - (clientY - contentY * zoom);
 }
@@ -5052,7 +5718,7 @@ canvasArea.addEventListener('mousedown', e => {
 
 document.addEventListener('mousemove', e => {
   if (!isPanning) return;
-  canvasArea.scrollLeft = scrollStartX - (e.clientX - panStartX);
+  canvasArea.scrollLeft = scrollStartX - (e.clientX - panStartX) * (canvasFlipped ? -1 : 1);
   canvasArea.scrollTop  = scrollStartY - (e.clientY - panStartY);
 });
 
@@ -5861,7 +6527,7 @@ function centerCanvas() {
 }
 
 // キャンバスが小さかったり画面からはみ出したりすると描きにくいので、
-// 開いたときは画面いっぱい近くの大きさに合わせて表示する（右下の「全体表示」・Ctrl＋0 も同じ）
+// 開いたときは画面いっぱい近くの大きさに合わせて表示する（道具バーの「全体表示」・Ctrl＋0 も同じ）
 function fitCanvasToView() {
   const {w, h} = canvasSize();
   setZoom(Math.min(canvasArea.clientWidth * 0.9 / w, canvasArea.clientHeight * 0.9 / h));
@@ -5919,7 +6585,7 @@ document.getElementById('btn-new-canvas-cancel').addEventListener('click', () =>
 // 右のパネルの出し入れなどでキャンバスエリアの大きさが変わっても、
 // キャンバスが画面上で動いて見えないよう、スクロール位置を補正する（layout.js から使う）
 function canvasScreenPos() {
-  const r = wrap.getBoundingClientRect();
+  const r = unflippedRect(wrap);
   return { x: r.left, y: r.top };
 }
 
@@ -5930,8 +6596,16 @@ function restoreCanvasScreenPos(target) {
 }
 
 // ── 市松模様の表示切替（「表示」メニュー） ────────────
-document.getElementById('show-checker').addEventListener('change', e => {
-  cBg.style.visibility = e.target.checked ? 'visible' : 'hidden';
+// 出す・消すは、このブラウザに記憶して次に開いたときも同じにする
+const SHOW_CHECKER_KEY = 'pixelart-show-checker';
+const showCheckerCheckbox = document.getElementById('show-checker');
+function applyCheckerVisible() { cBg.style.visibility = showCheckerCheckbox.checked ? 'visible' : 'hidden'; }
+try {
+  if (localStorage.getItem(SHOW_CHECKER_KEY) === '0') { showCheckerCheckbox.checked = false; applyCheckerVisible(); }
+} catch (err) { /* 読めなければ表示する */ }
+showCheckerCheckbox.addEventListener('change', () => {
+  try { localStorage.setItem(SHOW_CHECKER_KEY, showCheckerCheckbox.checked ? '1' : '0'); } catch (err) { /* 覚えられなくても切り替えはできる */ }
+  applyCheckerVisible();
 });
 
 // ── 縦横比ガイド（「キャンバス」メニュー） ─────────────
@@ -6260,7 +6934,7 @@ function scheduleAutosave() {
 function flushAutosave(force) {
   clearTimeout(autosaveTimer);
   if (!autosavePending || !started) return;
-  if (!force && (isPainting || moveDrag)) { scheduleAutosave(); return; } // 描き終わるまで待つ
+  if (!force && (isPainting || moveDrag || scaleDrag)) { scheduleAutosave(); return; } // 描き終わるまで待つ
   autosavePending = false;
   try {
     localStorage.setItem(AUTOSAVE_KEY, JSON.stringify({
@@ -6504,16 +7178,25 @@ function saveRefGeometry() {
   try { localStorage.setItem(REF_GEOMETRY_KEY, JSON.stringify(refGeom)); } catch (err) { /* 記憶できなくても動作に支障はない */ }
 }
 
-// 画面からはみ出さないように大きさと位置を収めて反映する
-function layoutRefWindow() {
-  refGeom.w = Math.round(Math.max(REF_MIN_W, Math.min(window.innerWidth - 16, refGeom.w)));
-  refGeom.h = Math.round(Math.max(REF_HEADER_H + REF_MIN_BODY_H, Math.min(window.innerHeight - 16, refGeom.h)));
-  refGeom.x = Math.round(Math.max(0, Math.min(window.innerWidth - refGeom.w, refGeom.x)));
-  refGeom.y = Math.round(Math.max(0, Math.min(window.innerHeight - refGeom.h, refGeom.y)));
-  refWindow.style.left = refGeom.x + 'px';
-  refWindow.style.top = refGeom.y + 'px';
-  refWindow.style.width = refGeom.w + 'px';
-  refWindow.style.height = refGeom.h + 'px';
+// 小窓を、画面からはみ出さない大きさと位置に収める。g は書き換えず、収めたものを返す
+// （画面が一時的に狭いだけで、覚えている位置が変わってしまわないように。参考画像・プレビューで使う）
+function fitWindowGeom(g, minW, minH) {
+  const w = Math.round(Math.max(minW, Math.min(window.innerWidth - 16, g.w)));
+  const h = Math.round(Math.max(minH, Math.min(window.innerHeight - 16, g.h)));
+  const x = Math.round(Math.max(0, Math.min(window.innerWidth - w, g.x)));
+  const y = Math.round(Math.max(0, Math.min(window.innerHeight - h, g.y)));
+  return { x, y, w, h };
+}
+
+// 画面からはみ出さないように収めて反映する。
+// keep: 今見えている位置と大きさを、覚える位置にする（自分で動かしたとき・大きさを変えたとき）
+function layoutRefWindow(keep = false) {
+  const g = fitWindowGeom(refGeom, REF_MIN_W, REF_HEADER_H + REF_MIN_BODY_H);
+  if (keep) Object.assign(refGeom, g);
+  refWindow.style.left = g.x + 'px';
+  refWindow.style.top = g.y + 'px';
+  refWindow.style.width = g.w + 'px';
+  refWindow.style.height = g.h + 'px';
   // 全体表示中はウィンドウに合わせて画像も伸び縮みさせ、動かした後は倍率と位置を保つ
   if (refView.fitted) fitRefView();
   applyRefView();
@@ -6922,10 +7605,11 @@ function beginRefSingle(clientX, clientY, target) {
   // 画像の上をドラッグしたら、いつでも画像を動かす（窓は見出しをつかんで動かす）
   const pan = refBody.contains(target) && refSampleCtx;
   if (pan) stopRefZoomAnim();
+  const shown = fitWindowGeom(refGeom, REF_MIN_W, REF_HEADER_H + REF_MIN_BODY_H); // 今見えている位置から動かす
   refGesture = {
     mode: pan ? 'pan' : 'move',
     px: clientX, py: clientY,
-    x: refGeom.x, y: refGeom.y, ox: refView.ox, oy: refView.oy,
+    x: shown.x, y: shown.y, ox: refView.ox, oy: refView.oy,
     moved: false, target,
   };
 }
@@ -6982,7 +7666,7 @@ refWindow.addEventListener('pointermove', e => {
   } else if (g.mode === 'move') {
     refGeom.x = g.x + dx;
     refGeom.y = g.y + dy;
-    layoutRefWindow();
+    layoutRefWindow(true);
   }
 });
 
@@ -7013,13 +7697,14 @@ refResize.addEventListener('pointerdown', e => {
   if (e.button !== 0) return;
   e.preventDefault();
   e.stopPropagation();
+  layoutRefWindow(true); // 今見えている大きさから変える
   const start = { px: e.clientX, py: e.clientY, w: refGeom.w, h: refGeom.h };
   refResize.setPointerCapture(e.pointerId);
   const onMove = ev => {
     // 画面の右端・下端を越えて広げた分は、ウィンドウを動かさずに切り捨てる
     refGeom.w = Math.min(start.w + ev.clientX - start.px, window.innerWidth - refGeom.x);
     refGeom.h = Math.min(start.h + ev.clientY - start.py, window.innerHeight - refGeom.y);
-    layoutRefWindow();
+    layoutRefWindow(true);
   };
   const onUp = () => {
     refResize.removeEventListener('pointermove', onMove);
@@ -7057,15 +7742,18 @@ const floatPalettes = {}; // key → {section, body, btn, win, winBody}
   document.body.appendChild(document.getElementById(id));
 });
 
-function layoutFloatPalette(fp) {
+// 画面からはみ出さないように収めて反映する。
+// keep: 今見えている位置と幅を、覚える位置にする（自分で動かしたとき・幅を変えたとき）
+function layoutFloatPalette(fp, keep = false) {
   const g = floatPaletteState[fp.key];
-  g.w = Math.round(Math.max(FLOAT_PALETTE_MIN_W, Math.min(window.innerWidth - 16, g.w)));
-  fp.win.style.width = g.w + 'px';
+  const w = Math.round(Math.max(FLOAT_PALETTE_MIN_W, Math.min(window.innerWidth - 16, g.w)));
+  fp.win.style.width = w + 'px';
   const h = fp.win.offsetHeight;
-  g.x = Math.round(Math.max(0, Math.min(window.innerWidth - g.w, g.x)));
-  g.y = Math.round(Math.max(0, Math.min(window.innerHeight - h, g.y)));
-  fp.win.style.left = g.x + 'px';
-  fp.win.style.top = g.y + 'px';
+  const x = Math.round(Math.max(0, Math.min(window.innerWidth - w, g.x)));
+  const y = Math.round(Math.max(0, Math.min(window.innerHeight - h, g.y)));
+  fp.win.style.left = x + 'px';
+  fp.win.style.top = y + 'px';
+  if (keep) Object.assign(g, { x, y, w });
 }
 
 // 最後に触った小窓をもう一方より手前に出す
@@ -7130,12 +7818,13 @@ document.querySelectorAll('.panel-section[data-popout]').forEach(section => {
     if (e.button !== 0 || e.target.closest('button')) return;
     e.preventDefault();
     const g = floatPaletteState[key];
+    layoutFloatPalette(fp, true); // 今見えている位置から動かす
     const start = { px: e.clientX, py: e.clientY, x: g.x, y: g.y };
     header.setPointerCapture(e.pointerId);
     const onMove = ev => {
       g.x = start.x + ev.clientX - start.px;
       g.y = start.y + ev.clientY - start.py;
-      layoutFloatPalette(fp);
+      layoutFloatPalette(fp, true);
     };
     const onUp = () => {
       header.removeEventListener('pointermove', onMove);
@@ -7154,11 +7843,12 @@ document.querySelectorAll('.panel-section[data-popout]').forEach(section => {
     if (e.button !== 0) return;
     e.preventDefault();
     const g = floatPaletteState[key];
+    layoutFloatPalette(fp, true);
     const start = { px: e.clientX, w: g.w };
     grip.setPointerCapture(e.pointerId);
     const onMove = ev => {
       g.w = Math.min(start.w + ev.clientX - start.px, window.innerWidth - g.x);
-      layoutFloatPalette(fp);
+      layoutFloatPalette(fp, true);
     };
     const onUp = () => {
       grip.removeEventListener('pointermove', onMove);
@@ -7224,7 +7914,7 @@ document.addEventListener('pointerdown', e => {
   hideTouchTip();
   tipSuppressClick = null;
   if (e.pointerType === 'mouse') return;
-  const target = e.target.closest('button[title], .color-dot[title]');
+  const target = e.target.closest('button[title], .color-dot[title], .cube-face[title]');
   if (!target || target.closest('[data-no-tip]')) return;
   const press = { target, x: e.clientX, y: e.clientY, shown: false };
   press.timer = setTimeout(() => { press.shown = showTouchTip(target); }, TIP_PRESS_MS);
