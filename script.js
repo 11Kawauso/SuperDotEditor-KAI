@@ -348,6 +348,16 @@ function updateScrollPadding() {
   scrollPad.style.padding = `${padY}px ${padX}px`;
 }
 
+// 重ねているキャンバス全部。中の大きさも表示の大きさも、いつもそろえる
+const stackedCanvases = [cBg, cTrace, cOnion, cMain, cPose, cOv];
+// 表示の大きさを、今の倍率に合わせる
+function applyCanvasDisplaySize() {
+  const {w, h} = canvasSize();
+  [wrap, ...stackedCanvases].forEach(el => {
+    el.style.width  = (w * zoom) + 'px';
+    el.style.height = (h * zoom) + 'px';
+  });
+}
 function resizeCanvases() {
   // 大きいキャンバスで大きく拡大したまま小さくしたときは、新しい大きさの上限に収める
   if (zoom > maxZoom()) {
@@ -355,13 +365,8 @@ function resizeCanvases() {
     zoomLabel.textContent = statZoom.textContent = Math.round(zoom * 100) + '%';
   }
   const {w, h} = canvasSize();
-  [cBg, cTrace, cOnion, cMain, cPose, cOv].forEach(c => { c.width = w; c.height = h; });
-  wrap.style.width  = (w * zoom) + 'px';
-  wrap.style.height = (h * zoom) + 'px';
-  [cBg, cTrace, cOnion, cMain, cPose, cOv].forEach(c => {
-    c.style.width  = (w * zoom) + 'px';
-    c.style.height = (h * zoom) + 'px';
-  });
+  stackedCanvases.forEach(c => { c.width = w; c.height = h; });
+  applyCanvasDisplaySize();
   updateScrollPadding();
   drawAll();
   drawTraceImage(); // width/height変更でクリアされるため描き直す
@@ -5590,13 +5595,7 @@ const MAX_DOT_ON_SCREEN = 64;
 function maxZoom() { return Math.max(MAX_ZOOM, MAX_DOT_ON_SCREEN / cellPx()); }
 function setZoom(z) {
   zoom = Math.max(MIN_ZOOM, Math.min(maxZoom(), z));
-  const {w, h} = canvasSize();
-  wrap.style.width  = (w * zoom) + 'px';
-  wrap.style.height = (h * zoom) + 'px';
-  [cBg, cTrace, cMain, cOv].forEach(c => {
-    c.style.width  = (w * zoom) + 'px';
-    c.style.height = (h * zoom) + 'px';
-  });
+  applyCanvasDisplaySize();
   zoomLabel.textContent = Math.round(zoom * 100) + '%';
   statZoom.textContent = zoomLabel.textContent;
   updateGridOverlay(); // 1マスの表示サイズが変わるのでグリッド線も追従させる
