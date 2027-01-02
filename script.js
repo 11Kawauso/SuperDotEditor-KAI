@@ -7086,7 +7086,9 @@ document.getElementById('btn-start-open-file').addEventListener('click', openPro
 function readAutosave() {
   try {
     const rec = JSON.parse(localStorage.getItem(AUTOSAVE_KEY));
-    return rec && rec.project && Array.isArray(rec.project.layers) ? rec : null;
+    const p = rec && rec.project;
+    // コマが1つの作品は layers、2つ以上の作品は frames に絵が入っている（serializeProject）
+    return p && (Array.isArray(p.layers) || (Array.isArray(p.frames) && p.frames.length)) ? rec : null;
   } catch (err) {
     return null;
   }
