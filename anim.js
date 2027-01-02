@@ -141,6 +141,13 @@
     drawOnionSkin();
   }
 
+  // コマが入りきらないとき、マウスのホイールで横に送れるようにする（横に動かせるホイールやタッチパッドはそのまま）
+  framesEl.addEventListener('wheel', e => {
+    if (e.ctrlKey || e.metaKey || e.deltaX || framesEl.scrollWidth <= framesEl.clientWidth) return;
+    e.preventDefault();
+    framesEl.scrollLeft += e.deltaY * (e.deltaMode === 1 ? 20 : 1);
+  }, { passive: false });
+
   function markCurrent() {
     [...framesEl.children].forEach((el, i) => el.classList.toggle('active', i === currentFrame));
     const cur = framesEl.children[currentFrame];

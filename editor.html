@@ -756,25 +756,34 @@
 
 <!-- アニメーションのコマの一覧（ヘッダーの 🎞 で出す・しまう。動きは anim.js） -->
 <div class="timeline" id="timeline" style="display:none">
+  <!-- ボタンは2段に並べる（スマホでは1段。style.css の .timeline-row） -->
   <div class="timeline-group">
-    <button id="btn-anim-play" title="再生（コマを順に表示）">▶</button>
-    <label class="timeline-fps" title="1秒あたりのコマ数（再生とGIFの速さ）">
-      <input type="number" id="anim-fps" min="1" max="50" step="1" value="8"> fps
-    </label>
-    <label class="timeline-fps" title="今のコマを表示する時間（ミリ秒）。空にすると全体の速さ（fps）に合わせます">
-      このコマ <input type="number" id="frame-delay" min="20" max="10000" step="10" placeholder="自動"> ms
-    </label>
-    <button id="btn-onion" title="前のコマ（赤）と次のコマ（青）を薄く重ねて表示">👻</button>
-    <span class="timeline-label" id="timeline-frame-label"></span>
+    <div class="timeline-row">
+      <button id="btn-anim-play" title="再生（コマを順に表示）">▶</button>
+      <label class="timeline-fps" title="1秒あたりのコマ数（再生とGIFの速さ）">
+        <input type="number" id="anim-fps" min="1" max="50" step="1" value="8"> fps
+      </label>
+      <span class="timeline-label" id="timeline-frame-label"></span>
+    </div>
+    <div class="timeline-row">
+      <label class="timeline-fps" title="今のコマを表示する時間（ミリ秒）。空にすると全体の速さ（fps）に合わせます">
+        このコマ <input type="number" id="frame-delay" min="20" max="10000" step="10" placeholder="自動"> ms
+      </label>
+      <button id="btn-onion" title="前のコマ（赤）と次のコマ（青）を薄く重ねて表示">👻</button>
+    </div>
   </div>
   <div class="timeline-frames" id="timeline-frames"></div>
   <div class="timeline-group">
-    <button id="btn-frame-dup" title="今のコマを複製して、すぐ後ろに追加">＋ 複製</button>
-    <button id="btn-frame-new" title="中身が空のコマを、すぐ後ろに追加（レイヤーの並びは今のコマと同じ）">＋ 空</button>
-    <button id="btn-frame-left" title="今のコマを1つ前へ">◀</button>
-    <button id="btn-frame-right" title="今のコマを1つ後ろへ">▶</button>
-    <button id="btn-frame-delete" class="danger" title="今のコマを削除">🗑</button>
-    <button id="btn-gif-export" class="primary" title="全部のコマをGIFアニメとして保存">GIF保存</button>
+    <div class="timeline-row">
+      <button id="btn-frame-dup" title="今のコマを複製して、すぐ後ろに追加">＋ 複製</button>
+      <button id="btn-frame-new" title="中身が空のコマを、すぐ後ろに追加（レイヤーの並びは今のコマと同じ）">＋ 空</button>
+      <button id="btn-frame-delete" class="danger" title="今のコマを削除">🗑</button>
+    </div>
+    <div class="timeline-row">
+      <button id="btn-frame-left" title="今のコマを1つ前へ">◀</button>
+      <button id="btn-frame-right" title="今のコマを1つ後ろへ">▶</button>
+      <button id="btn-gif-export" class="primary" title="全部のコマをGIFアニメとして保存">GIF保存</button>
+    </div>
   </div>
 </div>
 
