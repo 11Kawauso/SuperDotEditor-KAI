@@ -84,16 +84,27 @@
     renderTimeline();
   }
 
-  function moveFrame(dir) {
-    const to = currentFrame + dir;
-    if (to < 0 || to >= frames.length) return;
+  // from 番目のコマを to 番目へ移す（間のコマは1つずつずれる）。表示しているコマは、番号が変わっても同じ絵のまま
+  function moveFrameTo(from, to) {
+    if (from === to || !frames[from] || !frames[to]) return;
+    if (isPainting || moveDrag || scaleDrag) return;
     stopPlayback();
     pushFramesHistory();
     frames[currentFrame].active = activeLayerIndex;
-    [frames[currentFrame], frames[to]] = [frames[to], frames[currentFrame]];
-    currentFrame = to;
+    const newIndex = i => {
+      if (i === from) return to;
+      if (from < i && i <= to) return i - 1;
+      if (to <= i && i < from) return i + 1;
+      return i;
+    };
+    frames.splice(to, 0, ...frames.splice(from, 1));
+    currentFrame = newIndex(currentFrame);
+    // ボーンの元になっているコマも、番号を合わせる
+    const rig = window.boneApi && window.boneApi.getRig();
+    if (rig && rig.bones.length) rig.source = newIndex(rig.source);
     renderTimeline();
   }
+  const moveFrame = dir => moveFrameTo(currentFrame, currentFrame + dir);
 
   // ── コマの一覧 ──
   function drawFrameThumb(i) {
@@ -114,6 +125,8 @@
   }
 
   function renderTimeline() {
+    endFrameDrag(); // ドラッグの途中で一覧が変わったら、ドラッグはやめる
+    const scroll = framesEl.scrollLeft;
     framesEl.innerHTML = '';
     thumbs = frames.map((f, i) => {
       const item = document.createElement('button');
@@ -132,14 +145,118 @@
         item.appendChild(badge);
         item.title += `（${f.delay}ミリ秒）`;
       }
-      item.addEventListener('click', () => { stopPlayback(); switchFrame(i); });
+      item.addEventListener('click', () => {
+        if (frameDragJustEnded) return; // ドラッグで並べ替えた直後のクリックでは切り替えない
+        stopPlayback();
+        switchFrame(i);
+      });
+      item.addEventListener('pointerdown', e => startFrameDrag(e, i, item));
       framesEl.appendChild(item);
       return cv;
     });
     thumbs.forEach((_, i) => drawFrameThumb(i));
+    framesEl.scrollLeft = scroll; // 作り直しても、見ていた所のまま
     markCurrent();
     drawOnionSkin();
   }
+
+  // ── コマをドラッグで並べ替える ──
+  // マウスはそのまま横に動かす。指・ペンは横に動かすと一覧のスクロールになるので、長押ししてから動かす。
+  // 動かしている間は見た目だけをずらし、離したときに並べ替える。端まで持っていくと一覧が横に流れる
+  const FRAME_PRESS_MS = 350;
+  const FRAME_EDGE = 40; // 一覧の端からこの幅に入ると流れる
+  let frameDrag = null;  // { from, to, item, id, startX, x, grab, pitch, active, moved, timer, raf }
+  let frameDragJustEnded = false;
+
+  function startFrameDrag(e, from, item) {
+    if (e.button !== 0 || frameDrag || frames.length <= 1) return;
+    const d = frameDrag = { from, to: from, item, id: e.pointerId, startX: e.clientX, startY: e.clientY, x: e.clientX, active: false, moved: false };
+    if (e.pointerType !== 'mouse') d.timer = setTimeout(beginFrameDrag, FRAME_PRESS_MS);
+    d.mouse = e.pointerType === 'mouse';
+    window.addEventListener('pointermove', onFrameDragMove);
+    window.addEventListener('pointerup', onFrameDragUp);
+    window.addEventListener('pointercancel', endFrameDrag);
+    window.addEventListener('blur', endFrameDrag);
+  }
+  function beginFrameDrag() {
+    const d = frameDrag;
+    stopPlayback();
+    d.active = true;
+    const items = framesEl.children;
+    d.pitch = items[1].offsetLeft - items[0].offsetLeft;
+    d.grab = d.startX - d.item.getBoundingClientRect().left;
+    d.item.classList.add('dragging');
+    framesEl.classList.add('sorting');
+    framesEl.addEventListener('scroll', updateFrameDrag);
+    d.raf = requestAnimationFrame(frameDragScroll);
+  }
+  function onFrameDragMove(e) {
+    const d = frameDrag;
+    if (e.pointerId !== d.id) return;
+    d.x = e.clientX;
+    if (!d.active) {
+      const dist = Math.hypot(e.clientX - d.startX, e.clientY - d.startY);
+      if (!d.mouse) { if (dist > 10) endFrameDrag(); return; } // 長押しの前に動いた → 一覧のスクロール
+      if (dist < 6) return; // まだ「押しただけ」
+      beginFrameDrag();
+    }
+    if (Math.abs(d.x - d.startX) >= 6) d.moved = true;
+    updateFrameDrag();
+  }
+  // つかんでいるコマを指の下へ動かし、入る場所が空くようにほかのコマをずらす
+  function updateFrameDrag() {
+    const d = frameDrag;
+    const items = [...framesEl.children];
+    const home = d.item.offsetLeft - items[0].offsetLeft;
+    const left = d.x - d.grab - items[0].offsetLeft - (framesEl.getBoundingClientRect().left - framesEl.offsetLeft) + framesEl.scrollLeft;
+    const x = Math.max(0, Math.min((items.length - 1) * d.pitch, left));
+    d.to = Math.round(x / d.pitch);
+    items.forEach((el, i) => {
+      let shift = 0;
+      if (i === d.from) shift = x - home;
+      else if (d.from < i && i <= d.to) shift = -d.pitch;
+      else if (d.to <= i && i < d.from) shift = d.pitch;
+      el.style.transform = shift ? `translateX(${shift}px)` : '';
+    });
+  }
+  function frameDragScroll() {
+    const d = frameDrag;
+    const r = framesEl.getBoundingClientRect();
+    const over = Math.max(0, d.x - (r.right - FRAME_EDGE)) - Math.max(0, r.left + FRAME_EDGE - d.x);
+    // つかんだだけで流れないよう、動かしてから
+    if (over && d.moved) framesEl.scrollLeft += Math.sign(over) * (2 + Math.min(Math.abs(over), 80) / 6);
+    d.raf = requestAnimationFrame(frameDragScroll);
+  }
+  function onFrameDragUp(e) {
+    const d = frameDrag;
+    if (e.pointerId !== d.id) return;
+    endFrameDrag();
+    if (!d.active || !d.moved) return; // 動かさずに離した → ふつうのクリック
+    frameDragJustEnded = true;
+    setTimeout(() => { frameDragJustEnded = false; }, 0);
+    if (d.to === d.from) return;
+    const scroll = framesEl.scrollLeft;
+    moveFrameTo(d.from, d.to);
+    framesEl.scrollLeft = scroll; // 表示しているコマの方へ飛ばず、離した所を見せる
+  }
+  function endFrameDrag() {
+    const d = frameDrag;
+    if (!d) return;
+    frameDrag = null;
+    clearTimeout(d.timer);
+    cancelAnimationFrame(d.raf);
+    window.removeEventListener('pointermove', onFrameDragMove);
+    window.removeEventListener('pointerup', onFrameDragUp);
+    window.removeEventListener('pointercancel', endFrameDrag);
+    window.removeEventListener('blur', endFrameDrag);
+    framesEl.removeEventListener('scroll', updateFrameDrag);
+    framesEl.classList.remove('sorting');
+    d.item.classList.remove('dragging');
+    for (const el of framesEl.children) el.style.transform = '';
+  }
+  // 長押しでつかんだ後は、指を動かしても一覧をスクロールさせない。長押しのメニューも出さない
+  framesEl.addEventListener('touchmove', e => { if (frameDrag && frameDrag.active) e.preventDefault(); }, { passive: false });
+  framesEl.addEventListener('contextmenu', e => e.preventDefault());
 
   // コマが入りきらないとき、マウスのホイールで横に送れるようにする（横に動かせるホイールやタッチパッドはそのまま）
   framesEl.addEventListener('wheel', e => {

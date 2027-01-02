@@ -1505,6 +1505,13 @@ body.tetris-stage .ruler-locks { display: none !important; }
   line-height: 15px;
 }
 .timeline-frame.active { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
+/* ドラッグで並べ替えている間：つかんだコマを浮かせ、ほかのコマは場所を空けるようにずれる */
+.timeline-frames.sorting .timeline-frame { transition: transform 0.15s; cursor: grabbing; }
+.timeline-frames.sorting .timeline-frame.dragging {
+  z-index: 1;
+  transition: none;
+  box-shadow: 0 0 0 2px var(--accent), 0 4px 10px rgba(0,0,0,0.35);
+}
 /* スマホは横幅いっぱいに1段ずつ（設定・コマ・ボタンの3段）並べる */
 @media (max-width: 640px) {
   .timeline-group { flex-direction: row; align-items: center; gap: 4px; }
